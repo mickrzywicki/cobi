@@ -1,0 +1,780 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015  # "A && B || die" is meant: die when A or B fails
+# cobi: one coi (Incus) container + one private git clone per feature.
+# The agent commits inside its clone; you stage its work with `cobi apply`, then commit and push yourself.
+set -euo pipefail
+
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+STATE=${COBI_STATE:-$R/state}
+PROJECTS=$(readlink -f "${COBI_PROJECTS:-$HOME/workspace}")
+STALE_MIN=20
+SENIOR_ROUNDS=2   # automatic senior reviews per request of yours; the agent also fixes the notes of the last one
+# Files that run on your machine or change how git/tools behave: always flagged in diff/apply.
+RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|Makefile$|justfile$|package\.json$|\.npmrc$|\.envrc$|\.pre-commit-config\.yaml$|\.gitattributes$|\.gitmodules$|Dockerfile|docker-compose|compose\.ya?ml$)|\.sh$'
+
+die() { printf 'cobi: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
+  cobi new <id> [branch]   clone origin/main into a private clone, start Claude in its own coi container
+  cobi start <id> [--resume]   start the container again for an existing task (after exit or reboot);
+                           --resume continues its last conversation
+  cobi attach <id>         reattach to the agent's session
+  cobi say <id> [text]     send text to the agent (no text: read stdin, e.g. < review.md)
+  cobi diff <id>           show agent commits not applied yet, flag risky files
+  cobi try <id> [command]  put the agent's code in your checkout to test it, without accepting it; runs the command
+                           there and offers to send a failure to the agent
+  cobi apply <id>          stage agent's new changes on your current branch (never commits/pushes)
+  cobi apply <id> --resolved   after fixing conflicts of an apply: mark that work as applied
+  cobi rm <id> [--force]   stop the container, delete the clone (refuses if work not applied)
+  cobi senior <id>         senior review now (Opus, fresh container + clone); notes go to the agent.
+                           cobi watch runs it by itself once the reviewer says Ship
+anywhere:
+  cobi ls                  all tasks: state, heartbeat, container
+  cobi watch               live table + desktop notification when an agent needs you
+  cobi tmux                outside tmux: open the agents tmux (watch + a window per running task)
+                           inside tmux: add windows for running tasks
+  cobi audit               coi security events of all tasks (bottom of the watch window)
+  cobi limits              Claude usage limits (5h / 7d) as a tmux status segment
+  cobi doctor              check that this machine is ready, with a fix for everything that is missing
+  cobi version
+EOF
+  exit "${1:-0}"
+}
+
+valid_id() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "bad id '$1' (a-z, 0-9, '-', max 31 chars)"; }
+
+# Sets TOP (repo root), P (project name) and MAIN from cwd.
+project() {
+  TOP=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this inside a project git repo"
+  [[ $(dirname "$TOP") == "$PROJECTS" ]] || die "project must live directly in $PROJECTS"
+  P=$(basename "$TOP")
+  [[ $P =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "unsupported project dir name '$P'"
+  MAIN=$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) && MAIN=${MAIN#origin/} || MAIN=main
+}
+
+# Sets T (task dir, host only), D (clone = container /workspace), NAME (container), REF, BRANCH.
+# Metadata lives in $T/meta, outside the mounted clone, so the agent cannot change it.
+task_of() {
+  valid_id "$2"
+  T=$STATE/tasks/$1/$2 D=$STATE/tasks/$1/$2/clone REF=refs/task/$1/$2
+  # coi names containers <prefix><sha256(abs workspace)[:8]>-<slot>; we pin slot 1 (internal/session/naming.go).
+  NAME=${COI_CONTAINER_PREFIX:-coi-}$(printf %s "$D" | sha256sum | cut -c1-8)-1
+  BRANCH=
+  [[ -f $T/meta ]] && BRANCH=$(sed -n 's/^branch=//p' "$T/meta")
+  return 0
+}
+
+need_task() { [[ -n $BRANCH ]] || die "no task '$P/$1' (see: cobi ls)"; }
+
+is_protected() { case $1 in main|master|production|"$MAIN") return 0 ;; esac; return 1; }
+
+# coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml.
+coi_env() {
+  mkdir -p "$STATE"
+  sed "s#@TASK_LIB@#$R/lib#g" "$R/coi/config.toml" > "$STATE/coi.toml"
+  # Senior review: headless `claude -p` (coi prompt mode needs bypass) in a throwaway container, read-only job.
+  sed -e 's#^binary = .*#binary = "/opt/task/senior-claude"#' -e 's#^permission_mode = .*#permission_mode = "bypass"#' \
+    "$STATE/coi.toml" > "$STATE/coi-senior.toml"
+  export COI_CONFIG=$STATE/coi.toml
+}
+
+start_session() {
+  [[ -z ${COBI_NO_COI:-} ]] || return 0
+  rm -f -- "$D/.task/status.json"   # stale state from the previous session
+  coi_env
+  hide_inner_status
+  if [[ -n ${TMUX:-} ]]; then
+    tmux new-window -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi shell -w "$D" --slot 1 "${@:2}"
+  else
+    exec coi shell -w "$D" --slot 1 "${@:2}"
+  fi
+}
+
+# The agent runs in coi's own tmux inside the container; hide its status bar so only ours shows.
+# Runs in the background because coi creates that session a few seconds after we start it.
+hide_inner_status() {
+  ( for _ in {1..30}; do
+      in_box tmux set -t "=coi-$NAME:" status off >/dev/null 2>&1 && exit 0
+      sleep 2
+    done ) </dev/null >/dev/null 2>&1 &
+}
+
+cmd_new() {
+  [[ $# -ge 1 && $# -le 2 ]] || usage 1
+  project; task_of "$P" "$1"
+  local branch=${2:-ai/$1} base
+  [[ $branch != -* ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "bad branch name '$branch'"
+  is_protected "$branch" && die "refusing protected branch '$branch'"
+  [[ ! -e $T ]] || die "task '$P/$1' already exists"
+  git -C "$TOP" fetch -q origin
+  base=$(git -C "$TOP" rev-parse --verify -q "refs/remotes/origin/$MAIN^{commit}") || die "no origin/$MAIN"
+
+  mkdir -p "$T"
+  # Fresh repo + fetch: own object store (no hardlinks to yours), only main, no remotes to push to.
+  git init -q -b "$branch" "$D"
+  git -C "$D" fetch -q --no-tags "$TOP" "$base:refs/heads/$MAIN"
+  git -C "$D" reset -q --hard "$MAIN"
+  # Not your name on commits you did not make; `git log` tells them apart.
+  git -C "$D" config user.name "cobi agent"; git -C "$D" config user.email "agent@cobi.invalid"
+  mkdir -p "$D/.task"
+  printf '%s\n' /.claude/settings.local.json /.task/ >> "$D/.git/info/exclude"
+  # Baseline for review-gate: the untouched clone counts as reviewed (same key format as lib/review-gate).
+  printf '%s %s\n' "$base" "$(printf '' | sha256sum | cut -c1-16)" > "$D/.task/reviewed"
+  printf 'branch=%s\nmain=%s\ncreated=%s\n' "$branch" "$MAIN" "$(date +%s)" > "$T/meta"
+  git -C "$TOP" update-ref "$REF/applied" "$base"
+  echo "task $P/$1: clone on '$branch' from origin/$MAIN (${base:0:9})"
+  start_session "$1"
+}
+
+cmd_start() {
+  [[ $# -eq 1 || ( $# -eq 2 && $2 == --resume ) ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  if [[ -n $(container_state "$NAME") ]]; then
+    ! in_box pgrep -x claude >/dev/null || die "agent is running: cobi attach $1"
+    # /exit leaves a shell in the container. Close it, so that coi saves the conversation and removes the container.
+    if in_box tmux send-keys -t "=coi-$NAME:" C-u 'exit' Enter 2>/dev/null; then
+      for _ in {1..60}; do [[ -n $(container_state "$NAME") ]] || break; sleep 1; done
+    fi
+    coi shutdown "$NAME" >/dev/null 2>&1 || true   # container left behind after Claude exited; the clone stays
+  fi
+  start_session "$@"
+}
+
+cmd_attach() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"; coi_env
+  exec coi attach "$NAME"
+}
+
+# Runs as the container's `code` user (coi default uid 1000), no shell in between.
+in_box() { incus exec "$NAME" --user 1000 --group 1000 --env HOME=/home/code -- "$@"; }
+
+# Text comes from the arguments, or from stdin (cobi say t1 < review.md).
+# Pasted as one block (bracketed paste) so newlines do not submit half a message; nothing is written into the clone.
+cmd_say() {
+  [[ $# -ge 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"; shift
+  local sess="=coi-$NAME:" msg   # coi's tmux session (exact match), its current window
+  # After /exit a shell is left in that window: it would run the text as commands.
+  # </dev/null: incus exec would swallow the message coming on stdin.
+  in_box pgrep -x claude </dev/null >/dev/null 2>&1 || die "the agent is not running: cobi start ${T##*/} --resume"
+  if [[ $# -gt 0 ]]; then msg=$*; else [[ ! -t 0 ]] || die "give text or pipe it: cobi say <id> < file"; msg=$(cat); fi
+  [[ -n ${msg//[[:space:]]/} ]] || die "empty message"
+  printf '%s' "$msg" | in_box tmux load-buffer -b cobi -
+  in_box tmux paste-buffer -p -d -b cobi -t "$sess"
+  sleep 0.5   # let Claude take the paste before submitting it
+  in_box tmux send-keys -t "$sess" Enter
+}
+
+# fsck rejects crafted objects (.git/.. tree entries, bad .gitmodules) from the agent repo.
+fetch_agent() { git -C "$TOP" -c transfer.fsckObjects=true fetch -q --no-tags "$D" "+refs/heads/$BRANCH:$REF/agent"; }
+
+# Prints a warning block for risky paths, new symlinks and executable bits between two commits.
+risky() {
+  local hits modes
+  hits=$(git -C "$TOP" diff --name-only "$1" "$2" | grep -E "$RISKY" || true)
+  modes=$(git -C "$TOP" diff --summary "$1" "$2" | grep -E 'mode (change|120000|100755)' || true)
+  [[ -z $hits$modes ]] && return 0
+  printf '\n!! review carefully: these run on your machine or change file types\n'
+  [[ -z $hits ]] || printf '%s\n' "$hits"
+  [[ -z $modes ]] || printf '%s\n' "$modes"
+  echo
+}
+
+cmd_diff() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"; fetch_agent
+  echo "== agent commits not applied yet ($BRANCH)"
+  git -C "$TOP" --no-pager log --oneline "$REF/applied..$REF/agent"
+  risky "$REF/applied" "$REF/agent"
+  git -C "$TOP" diff --stat -p "$REF/applied" "$REF/agent"
+}
+
+# Test the agent's work on your machine without accepting it: while this runs, your checkout is on the agent's commit
+# (detached), with your .env, dependencies and databases. Nothing is staged and the applied bookmark stays.
+# It always goes back to your branch at the end: a branch created on the agent's commit would contain its commits.
+# Only a closed terminal (logging out to test) leaves the checkout there; apply says how to go back.
+cmd_try() {
+  [[ $# -ge 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  local id=$1 from cur risk ans='' rc=0; shift
+  git -C "$TOP" diff --quiet && git -C "$TOP" diff --cached --quiet || die "working tree has changes: commit or stash first"
+  fetch_agent
+  # Your branch, to go back to. Kept in .git for a try that starts where a closed terminal left the last one.
+  from=$(try_from_file)
+  if cur=$(git -C "$TOP" symbolic-ref -q --short HEAD); then echo "$cur" > "$from"; fi
+  [[ -s $from ]] || echo "$MAIN" > "$from"
+  cur=$(< "$from")
+  # No hooks: with core.hooksPath inside the repo, the agent's version of a hook would run here.
+  git -C "$TOP" -c core.hooksPath=/dev/null switch -q --detach "$REF/agent" || die "could not switch to the agent's code"
+  trap : INT   # Ctrl-C ends the command or the question, not the way back
+  echo "your checkout now has the agent's code ($(git -C "$TOP" rev-parse --short HEAD)), nothing accepted"
+  risk=$(risky "$REF/applied" "$REF/agent"); [[ -z $risk ]] || printf '%s\n\n' "$risk"
+  if [[ $# -eq 0 ]]; then
+    read -rp "test it, also in other terminals. Enter = done, back to '$cur': " ans || true
+  elif [[ -n $risk ]] && { read -rp "run '$*' on your machine with the files above? [y/N] " ans || true; [[ $ans != [yY] ]]; }; then
+    rc=1
+  else
+    (cd "$TOP" && "$@") 2>&1 | tee "$T/try.log" || rc=${PIPESTATUS[0]}
+    if (( rc == 0 )); then printf '\npassed\n'; else try_report "$id" "$rc" "$@"; fi
+  fi
+  try_back "$cur" || return 1
+  if [[ $# -gt 0 ]] && (( rc != 0 )); then return "$rc"; fi
+  if is_protected "$cur"; then echo "accept the work: git switch -c <feature>, then cobi apply $id"; else echo "accept the work: cobi apply $id"; fi
+  echo "not yet: cobi say $id \"what is wrong\", then cobi try again"
+}
+
+try_from_file() { git -C "$TOP" rev-parse --path-format=absolute --git-path cobi-try-from; }
+
+# Back to branch $1 after a try, unless you switched to some branch yourself in the meantime.
+try_back() {
+  local head
+  if head=$(git -C "$TOP" symbolic-ref -q --short HEAD); then echo "you are on '$head' already, not switching"; return 0; fi
+  if ! git -C "$TOP" -c core.hooksPath=/dev/null switch -q "$1"; then
+    echo "still on the agent's code: files changed while testing. Drop those changes and go back: git restore . && git switch $1" >&2
+    return 1
+  fi
+  echo "back on '$1'"
+  git -C "$TOP" diff --quiet || { echo "files changed while testing (to drop them: git restore .):"; git -C "$TOP" diff --name-only; }
+}
+
+# After a failed command: offer to send the end of its output to the agent. Args: id, exit code, command.
+try_report() {
+  local id=$1 rc=$2 ans=''; shift 2
+  printf '\nfailed (exit %s). Full output: %s\n' "$rc" "$T/try.log"
+  read -rp "send the last 150 lines to the agent? check them for secrets first [y/N] " ans || true
+  [[ $ans == [yY] ]] || return 0
+  # No escape codes: they could end the paste early and submit half a message.
+  { printf 'I ran "%s" on my machine on your commit %s and it failed (exit %s). Find the cause and fix it. End of the output:\n\n' \
+      "$*" "$(git -C "$TOP" rev-parse --short HEAD)" "$rc"
+    tail -n 150 "$T/try.log" | jq -Rrs 'gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("[^\\P{C}\\n\\t]"; "")'
+  } | "$R/bin/cobi" say "$id" || { echo "not sent" >&2; return 0; }
+  echo "sent. When the agent is done, run the same command again."
+}
+
+# Puts a proposed commit message where `git commit` (and VS Code) picks it up; you edit it and commit yourself.
+# First apply: the agent's .task/commit-msg about the whole branch. Later ones: the messages of the new commits.
+# Agent-written text: size-limited, control and invisible characters removed. Call before $REF/applied moves.
+propose_msg() {
+  local f=$D/.task/commit-msg msg='' clean='gsub("[^\\P{C}\\n\\t]"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")'
+  if [[ -f $f && ! -L $f && $(git -C "$TOP" rev-parse "$REF/applied") == "$(git -C "$TOP" merge-base "$1" "refs/remotes/origin/$MAIN")" ]]; then
+    msg=$(head -c 4096 "$f" | jq -Rrs "$clean") || msg=''
+  fi
+  [[ -n $msg ]] || msg=$(git -C "$TOP" log --reverse --format=%B "$REF/applied..$1" | jq -Rrs ".[:4096] | $clean")
+  printf '%s\n' "$msg" > "$(git -C "$TOP" rev-parse --path-format=absolute --git-path MERGE_MSG)"
+  printf 'proposed commit message (git commit opens it for editing):\n\n%s\n\n' "    ${msg//$'\n'/$'\n'    }"
+}
+
+cmd_apply() {
+  [[ $# -eq 1 || ( $# -eq 2 && $2 == --resolved ) ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  local cur tip shared
+  if [[ ${2:-} == --resolved ]]; then
+    tip=$(git -C "$TOP" rev-parse -q --verify "$REF/pending") || die "no conflicted apply pending for $P/$1"
+    [[ -z $(git -C "$TOP" diff --name-only --diff-filter=U) ]] || die "unresolved conflicts left: fix them, git add, then retry"
+    propose_msg "$tip"
+    git -C "$TOP" update-ref "$REF/applied" "$tip"
+    git -C "$TOP" update-ref -d "$REF/pending"
+    echo "marked as applied. Review: git diff --cached   then commit and push yourself."
+    return 0
+  fi
+  cur=$(git -C "$TOP" symbolic-ref -q --short HEAD) || die "detached HEAD (left by cobi try?): git switch $(cat "$(try_from_file)" 2>/dev/null || echo "<your branch>") first"
+  is_protected "$cur" && die "you are on '$cur': git switch -c <feature> first"
+  git -C "$TOP" diff --quiet && git -C "$TOP" diff --cached --quiet || die "working tree has changes: commit or stash first"
+  fetch_agent
+  tip=$(git -C "$TOP" rev-parse "$REF/agent")
+  # The agent's own commits must never be on your branch: you commit its work yourself.
+  shared=$(git -C "$TOP" merge-base HEAD "$tip") || die "'$cur' has no common base with the agent's work"
+  if ! git -C "$TOP" merge-base --is-ancestor "$shared" "refs/remotes/origin/$MAIN"; then
+    die "'$cur' contains the agent's commits (was it created while on the agent's code?). Take them off your branch, then apply again:
+  git rebase --onto $(git -C "$TOP" merge-base "$shared" "refs/remotes/origin/$MAIN" | cut -c1-12) ${shared:0:12}
+  git update-ref $REF/applied $(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN" | cut -c1-12)"
+  fi
+  if git -C "$TOP" diff --quiet "$REF/applied" "$tip"; then echo "nothing new from $P/$1"; return 0; fi
+  risky "$REF/applied" "$tip"
+  # --3way merges around your own edits since the last apply; the agent's blobs are here thanks to fetch_agent.
+  if ! git -C "$TOP" diff --binary "$REF/applied" "$tip" | git -C "$TOP" apply -q --3way; then
+    git -C "$TOP" update-ref "$REF/pending" "$tip"
+    die "conflicts on '$cur' (see: git status). Abort: git reset --hard.  Or fix, git add, then: cobi apply $1 --resolved"
+  fi
+  propose_msg "$tip"
+  git -C "$TOP" update-ref "$REF/applied" "$tip"
+  git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
+  echo "staged on '$cur'. Review: git diff --cached   then commit and push yourself."
+}
+
+# Cheap check for watch (no git): the reviewer said Ship on a commit the senior has not reviewed yet,
+# no senior run is going on, and the senior has not sent notes back SENIOR_ROUNDS times since your last message.
+senior_due() {
+  local sha='' ship='' last='' rounds=0
+  [[ ! -d $T/senior.lock ]] && read_verdict || return 1
+  senior_count
+  [[ $ship == true && $sha != "$last" ]] && (( rounds < SENIOR_ROUNDS ))
+}
+
+# Sets the caller's sha and ship: the reviewer's last verdict. Agent-controlled, so checked.
+read_verdict() {
+  local f=$D/.task/verdict.json
+  [[ -f $f && ! -L $f ]] || return 1
+  read -r sha ship < <(head -c 4096 "$f" | jq -r '"\(.sha) \(.ship)"' 2>/dev/null) || return 1
+  [[ $sha =~ ^[0-9a-f]{40}$ ]]
+}
+
+# Sets the caller's last (commit the senior saw) and rounds (reviews with notes in a row). A message from you
+# (review-gate writes .task/asked) starts a new count.
+senior_count() {
+  last='' rounds=0
+  [[ ! -f $T/senior ]] || read -r last rounds < "$T/senior"
+  [[ $rounds =~ ^[0-9]+$ && ! $D/.task/asked -nt $T/senior ]] || rounds=0
+}
+
+# Senior review: one headless Claude (Opus, high effort) in a fresh coi container on a fresh clone of the
+# agent's committed branch. The host starts it, so the agent can neither skip nor steer it.
+# --auto (from watch): only when senior_due and the reviewer's verdict is for the agent's current tip.
+cmd_senior() {
+  [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  local auto=${2:-} S=$T/senior-clone tip base last='' rounds=0 verdict win
+  [[ -z $auto ]] || senior_due || return 0
+  mkdir "$T/senior.lock" 2>/dev/null || die "a senior review of $P/$1 is already running"
+  # shellcheck disable=SC2064  # expand now: these are this task's paths
+  trap "rm -rf '$S' '$T/senior.lock'" EXIT
+  echo $$ > "$T/senior.lock/pid"
+  fetch_agent
+  tip=$(git -C "$TOP" rev-parse "$REF/agent")
+  if [[ -n $auto ]]; then
+    [[ $(head -c 4096 "$D/.task/verdict.json" | jq -r .sha 2>/dev/null) == "$tip" ]] || return 0
+  fi
+  base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
+  # Fresh repo from your repo's copy of the agent's commits (fsck'd by fetch_agent): no agent config, no remotes.
+  rm -rf "$S"; git init -q -b "$BRANCH" "$S"
+  git -C "$S" fetch -q --no-tags "$TOP" "$REF/agent:refs/senior/tip"
+  git -C "$S" branch -q "$MAIN" "$base"
+  git -C "$S" reset -q --hard refs/senior/tip
+  git -C "$S" update-ref -d refs/senior/tip
+  sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/lib/senior-prompt.md" > "$T/senior-prompt.md"
+  echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."
+  if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$STATE/coi-senior.toml; fi
+  : > "$T/senior.jsonl"
+  # Live view next to the agent. Ends with this process, then closes after 30 s, a click or a key.
+  # shortcut: tail --pid is GNU only, use an end marker in the file when macOS is supported.
+  win=$(win_of "$1")
+  if [[ -z ${COBI_NO_COI:-} && $win != - ]]; then
+    tmux -L cobi split-window -d -h -l 45% -t "agents:$win" \
+      "echo 'senior: starting a fresh container...'; tail --pid=$$ -n +1 -f '$T/senior.jsonl' | jq -Rr --unbuffered -f '$R/lib/senior-view.jq'
+       printf '\n\033[1mreview ended\033[0m, closes in 30 s (or click / press a key)\033[?1000h'
+       exec bash -c 'read -rsn1 -t 30'" || true
+  fi
+  coi run -w "$S" --prompt-file "$T/senior-prompt.md" > "$T/senior.jsonl" 2> "$T/senior.log" \
+    || { notify "$P/$1" senior_error "$(win_of "$1")"; die "senior run failed (see $T/senior.log)"; }
+  jq -Rr 'fromjson? | objects | select(.type == "result") | .result // empty' "$T/senior.jsonl" > "$T/senior.md"
+  senior_count
+  [[ -n $auto ]] || rounds=0   # a manual run starts a fresh count
+  verdict=$(grep -Eo '^`*SENIOR VERDICT: (LGTM|CHANGES)' "$T/senior.md" | tail -n1 | grep -Eo 'LGTM|CHANGES' || true)
+  case $verdict in
+    LGTM) echo "$tip 0" > "$T/senior"; notify "$P/$1" senior_ok "$(win_of "$1")" ;;
+    CHANGES)
+      rounds=$((rounds + 1)); echo "$tip $rounds" > "$T/senior"
+      # The last notes go to the agent too; you are called once, when it is done (watch_check).
+      { printf 'Senior review of the whole branch (round %s/%s, fresh checkout, no shared history).\n' "$rounds" "$SENIOR_ROUNDS"
+        printf 'Fix what is real and commit; your review gate runs again.\n'
+        (( rounds < SENIOR_ROUNDS )) || printf 'This was the last senior review. In your final message list every note below: fixed, or why not. If one needs the user to decide, ask there.\n'
+        printf 'Notes:\n\n'; cat "$T/senior.md"
+      } | "$R/bin/cobi" say "$1" \
+        || { notify "$P/$1" senior_undelivered "$(win_of "$1")"; die "could not send the notes to the agent (see $T/senior.md)"; } ;;
+    *) echo "$tip $rounds" > "$T/senior"; notify "$P/$1" senior_error "$(win_of "$1")"; die "no SENIOR VERDICT line (see $T/senior.md)" ;;
+  esac
+  echo "senior: ${verdict} (report: $T/senior.md)"
+}
+
+container_state() { incus list -f csv -c s "^$1\$" 2>/dev/null | head -n1 || true; }
+
+cmd_rm() {
+  [[ $# -ge 1 && $# -le 2 ]] || usage 1
+  [[ ${2:-} == "" || $2 == --force ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  # Its clone has files locked by coi while the review runs.
+  ! kill -0 "$(cat "$T/senior.lock/pid" 2>/dev/null)" 2>/dev/null || die "a senior review of '$1' is running: wait for it (about a minute), then retry"
+  if [[ -z ${2:-} ]]; then
+    fetch_agent || die "cannot read agent branch; use --force to drop the task"
+    git -C "$TOP" diff --quiet "$REF/applied" "$REF/agent" \
+      || die "agent has commits you have not applied (cobi diff $1); --force drops them"
+  fi
+  if [[ -z ${COBI_NO_COI:-} ]]; then
+    coi_env
+    coi shutdown "$NAME" >/dev/null 2>&1 || true
+    [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: coi kill $NAME"
+  fi
+  # Clone first, meta last: if deleting fails, the task is still there to retry.
+  if ! rm -rf -- "$D" 2>/dev/null; then
+    # coi locks protected paths (chattr +i) while a container runs; a forced kill skips the unlock.
+    # A no-op run on the clone makes coi lock and unlock them again.
+    [[ -n ${COBI_NO_COI:-} ]] || coi run -w "$D" -- true >/dev/null 2>&1 || true
+    rm -rf -- "$D" || die "could not delete $D (locked files? lsattr -d $D/.git/hooks)"
+  fi
+  rm -rf -- "$T"
+  git -C "$TOP" update-ref -d "$REF/agent" 2>/dev/null || true
+  git -C "$TOP" update-ref -d "$REF/applied" 2>/dev/null || true
+  git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
+  echo "removed $P/$1 (uncommitted work in the clone, if any, is gone)"
+}
+
+# Sets ST and BEAT (minutes since last hook) from the agent-written status file.
+# Agent-controlled: only whitelisted values are shown, never sourced or printed raw.
+read_status() {
+  local f=$D/.task/status.json s ts
+  ST=- BEAT=-
+  [[ -f $f && ! -L $f ]] || return 0
+  s=$(head -c 4096 "$f" | jq -r '.state // empty' 2>/dev/null) || s=
+  ts=$(head -c 4096 "$f" | jq -r '.ts // empty' 2>/dev/null) || ts=
+  case $s in working|needs_input|idle|exited) ST=$s ;; *) ST='?' ;; esac
+  [[ $ts =~ ^[0-9]{1,12}$ ]] && BEAT=$(( ($(date +%s) - ts) / 60 ))m
+  return 0
+}
+
+# Calls "$1" once per task with P, id, T, D, NAME, BRANCH, ST, BEAT, CS set.
+each_task() {
+  local t
+  for t in "$STATE"/tasks/*/*/meta; do
+    [[ -f $t ]] || continue
+    t=${t%/meta}
+    P=$(basename "$(dirname "$t")")
+    task_of "$P" "$(basename "$t")"
+    read_status
+    [[ -d $T/senior.lock ]] && ST=senior
+    CS=$(container_state "$NAME"); CS=${CS:--}
+    "$1" "$(basename "$t")"
+  done
+}
+
+# tmux window index of task $1 in the cobi agents session, or "-".
+win_of() {
+  local w
+  w=$(tmux -L cobi list-windows -t agents -F '#I #W' 2>/dev/null | awk -v n="$P/$1" '$2 == n {print $1; exit}') || true
+  printf '%s' "${w:--}"
+}
+
+row() { echo "$P/$1 $BRANCH $ST $BEAT $NAME $CS $(win_of "$1")"; }
+
+cmd_ls() {
+  { echo TASK BRANCH STATE BEAT CONTAINER STATUS WINDOW; each_task row; } | column -t
+}
+
+# GNOME ignores the notification sound hint, so play the sound ourselves.
+# Args: sound name, optional max seconds (cuts long sounds short).
+play_sound() {
+  local f=/usr/share/sounds/freedesktop/stereo/$1.oga max=${2:-30} p
+  for p in pw-play paplay; do
+    command -v "$p" >/dev/null || continue
+    timeout "$max" "$p" "$f" </dev/null >/dev/null 2>&1 &
+    return 0
+  done
+  printf '\a'
+}
+
+# Desktop notification that says what happened and exactly where to go; clicking "Show" selects the window.
+# Args: task key (proj/id), state, tmux window index or "-".
+notify() {
+  local key=$1 state=$2 win=$3 where title body urg=normal snd=complete max=30
+  where="cobi tmux → window $win ($key)"
+  [[ $win == - ]] && where="cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi attach ${key#*/}"
+  case $state in
+    needs_input) title="⚠ $key needs your approval"; body="Claude is waiting for your yes/no."; urg=critical; snd=alarm-clock-elapsed; max=2.1 ;;
+    idle)        title="✓ $key is done"; body="Waiting for your next instruction." ;;
+    exited)      title="$key: Claude exited"; body="Restart with: cobi start ${key#*/}"; where= ;;
+    stale)       title="$key: no activity for $STALE_MIN min"; body="Check whether the agent is stuck."; snd=alarm-clock-elapsed; max=2.1 ;;
+    senior_ok)   title="✓ $key is ready"; body="The senior says LGTM."$'\n'"Next: cobi diff ${key#*/}, then cobi try ${key#*/}"; where= ;;
+    ready)       title="✓ $key is ready"; body="The senior's last notes are fixed and the reviewer agreed."$'\n'"Next: cobi diff ${key#*/}, then cobi try ${key#*/}"; where= ;;
+    open)        title="⚠ $key needs your decision"; body="Some review notes are still open. The agent explains them in its last message: answer it there."
+                 snd=alarm-clock-elapsed; max=2.1 ;;
+    senior_undelivered) title="⚠ $key: the agent is not running, senior notes not sent"; where=
+                 body="Send them: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume, then cobi say ${key#*/} < $T/senior.md"
+                 snd=alarm-clock-elapsed; max=2.1 ;;
+    senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log"; snd=alarm-clock-elapsed; max=2.1 ;;
+    frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: coi audit. Resume or kill: coi kill $NAME"
+                 urg=critical; snd=alarm-clock-elapsed; max=2.1; where= ;;
+  esac
+  [[ -n $where ]] && body+=$'\n→ '"$where"
+  [[ -z ${COBI_NO_COI:-} ]] || return 0   # offline self-test: no sounds, no desktop pop-ups
+  play_sound "$snd" "$max"
+  if ! command -v notify-send >/dev/null; then printf '\a'; return 0; fi
+  ( action=$(notify-send -a cobi -u "$urg" -A open="Show window" --wait "$title" "$body") || true
+    [[ $action == open && $win != - ]] && tmux -L cobi select-window -t "agents:$win" ) </dev/null >/dev/null 2>&1 &
+}
+
+# What an agent that stopped means for you. After the last senior notes: ready (fixed, reviewer agreed) or open.
+idle_kind() {
+  local sha='' ship='' last='' rounds=0
+  senior_count
+  if (( rounds < SENIOR_ROUNDS )); then echo idle
+  elif read_verdict && [[ $ship == true && $sha != "$last" ]]; then echo ready
+  else echo open; fi
+}
+
+declare -A SEEN=()
+watch_check() {
+  local key=$P/$1 cur=$ST
+  [[ $ST == working && $BEAT != - && ${BEAT%m} -ge $STALE_MIN ]] && cur=stale
+  [[ $CS == FROZEN ]] && cur=frozen   # coi monitoring paused the container
+  if [[ $cur == idle ]] && senior_due; then   # reviewer said Ship: senior review before you are called
+    ( cd "$PROJECTS/$P" && exec "$R/bin/cobi" senior "$1" --auto ) </dev/null >/dev/null 2>&1 &
+    cur=senior
+  fi
+  if [[ ${SEEN[$key]:-} != "$cur" ]]; then
+    local win; win=$(win_of "$1")
+    # Shown in the tmux status bar next to the window name (see tmux/tmux.conf).
+    [[ $win == - ]] || tmux -L cobi set -w -t "agents:$win" @cobi "$cur" 2>/dev/null || true
+    # First look after watch starts: only alert on what still needs you, not on old idle/exited states.
+    case $cur in
+      needs_input|frozen) notify "$key" "$cur" "$win" ;;
+      idle) [[ -z ${SEEN[$key]:-} || ${SEEN[$key]} == senior ]] || notify "$key" "$(idle_kind)" "$win" ;;   # senior notifies itself
+      exited|stale) [[ -z ${SEEN[$key]:-} ]] || notify "$key" "$cur" "$win" ;;
+    esac
+    SEEN[$key]=$cur
+  fi
+}
+
+# Colors for watch and audit: the tmux/tmux.conf accent, with lighter greys and red to stay readable on a
+# transparent terminal.
+C_ACCENT=$'\e[38;2;240;140;106m' C_TEXT=$'\e[38;2;255;255;255m' C_MUTED=$'\e[38;2;214;211;205m'
+C_FAINT=$'\e[38;2;184;181;174m' C_RED=$'\e[38;2;255;122;102m' C_BOLD=$'\e[1m' C_OFF=$'\e[0m'
+
+# Adds a task to the watch screen (FRAME), two lines: state and name, then details. Runs watch_check first, for the
+# state to show. Remembers "container task" per number for the kill key.
+WATCH_ROWS=() FRAME=''
+watch_row() {
+  watch_check "$1"
+  WATCH_ROWS+=("$NAME $P/$1")
+  local st=${SEEN[$P/$1]} c=$C_MUTED label age=$BEAT win
+  [[ $CS != - ]] || st=stopped
+  case $st in
+    working)     label='● working' c=$C_ACCENT ;;
+    needs_input) label='⚑ needs you' c=$C_BOLD$C_ACCENT ;;
+    idle)        label='✓ your turn' c=$C_TEXT ;;
+    senior)      label='◆ senior' c=$C_ACCENT ;;
+    stale)       label='! no activity' c=$C_RED ;;
+    frozen)      label='■ frozen' c=$C_BOLD$C_RED ;;
+    exited)      label='○ exited' ;;
+    stopped)     label='○ stopped' c=$C_FAINT ;;
+    *)           label='· starting' ;;
+  esac
+  case $BEAT in
+    -) age='' ;;
+    0m) age='just now · ' ;;
+    *) age=${BEAT%m}; if (( age < 60 )); then age="${age}m ago · "; else age="$((age / 60))h ago · "; fi ;;
+  esac
+  win=$(win_of "$1"); if [[ $win == - ]]; then win=''; else win="window $win · "; fi
+  # Padded by hand: printf may count bytes, and the symbols take several.
+  FRAME+=$'\n'" $C_FAINT$(printf '%2d' "${#WATCH_ROWS[@]}")  $c$label$C_OFF$(printf '%*s' $((16 - ${#label})) '')"
+  FRAME+="$C_MUTED$P/$C_BOLD$C_TEXT$1$C_OFF"$'\n'
+  FRAME+="$(printf '%21s' '')$C_FAINT$win$age$NAME · $BRANCH$C_OFF"$'\n'
+}
+
+# Asks for a row number; sets name (container) and key (proj/id). Fails on cancel or a bad number.
+watch_pick() {
+  local n
+  ((${#WATCH_ROWS[@]})) || return 1
+  read -rp $'\n'"$1 task # (enter = cancel): " n
+  [[ $n =~ ^[0-9]+$ ]] && ((n >= 1 && n <= ${#WATCH_ROWS[@]})) || return 1
+  read -r name key <<< "${WATCH_ROWS[n-1]}"
+}
+
+# Kills the container of a task (the clone stays).
+watch_kill() {
+  local ans name key
+  watch_pick "kill container of" || return 0
+  read -rp "kill $name ($key)? the clone stays, restart with: cobi start ${key#*/}  [y/N] " ans
+  [[ $ans == [yY] ]] || return 0
+  coi_env; coi kill --force "$name" || true
+  sleep 1
+}
+
+# Removes a task like `cobi rm` (container + clone); offers --force only after rm refused.
+watch_rm() {
+  local ans name key id dir
+  watch_pick "remove (container + clone)" || return 0
+  id=${key#*/} dir=$PROJECTS/${key%%/*}
+  read -rp "remove $key: stop $name and delete its clone? [y/N] " ans
+  [[ $ans == [yY] ]] || return 0
+  if ! (cd "$dir" && "$R/bin/cobi" rm "$id"); then
+    read -rp "agent work above was NOT applied. Drop it for good with --force? [y/N] " ans
+    [[ $ans == [yY] ]] && (cd "$dir" && "$R/bin/cobi" rm "$id" --force)
+  fi
+  read -rsn1 -t 5 -p "press any key" || true
+}
+
+cmd_watch() {
+  local k
+  trap 'printf "\e[?7h\e[?25h"' EXIT   # give the cursor and line wrap back
+  key() { printf '%s' "$C_ACCENT$C_BOLD$1$C_OFF $C_MUTED$2$C_OFF   "; }
+  while :; do
+    WATCH_ROWS=() FRAME=''; each_task watch_row
+    [[ -n $FRAME ]] || FRAME=$'\n'"  ${C_MUTED}no tasks yet. In a project: ${C_TEXT}cobi new <id>$C_OFF"$'\n'
+    # The whole screen at once, so it does not flicker. No wrap: a narrow pane cuts long lines.
+    printf '\e[?25l\e[?7l\e[H\e[2J  %s  %s\n%s\n  %s\n' "$C_ACCENT${C_BOLD}✻ tasks$C_OFF" "$C_FAINT$(date '+%H:%M:%S')$C_OFF" \
+      "$FRAME" "$(key k 'kill container')$(key r 'remove task + clone')$(key q quit)"
+    k=; read -rsn1 -t 5 k || true
+    printf '\e[?7h\e[?25h'
+    case $k in
+      k|K) watch_kill ;;
+      r|R) watch_rm ;;
+      q|Q) return 0 ;;
+    esac
+  done
+}
+
+tmux_window() {
+  [[ $CS == RUNNING ]] || return 0
+  tmux list-windows -F '#W' | grep -qxF "$P/$1" && return 0
+  hide_inner_status
+  tmux new-window -d -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi attach "$NAME"
+}
+
+# tmux plugins for the cobi tmux server, pinned to reviewed commits (third-party code on your host).
+TMUX_PLUGINS=(tmux-sensible@25cb91f42d020f675bb0a2ce3fbd3a5d96119efa tmux-yank@acfd36e4fcba99f8310a7dfb432111c242fe7392)
+tmux_plugins() {
+  local p name rev dir
+  for p in "${TMUX_PLUGINS[@]}"; do
+    name=${p%@*} rev=${p#*@} dir=$STATE/tmux/$name
+    [[ -d $dir ]] && continue
+    rm -rf -- "$dir.tmp"
+    git clone -q "https://github.com/tmux-plugins/$name" "$dir.tmp" && git -C "$dir.tmp" checkout -q "$rev" \
+      && mv -- "$dir.tmp" "$dir" || die "could not fetch tmux plugin $name"
+  done
+}
+
+# Outside tmux: start (or resume) the `agents` session on cobi's own tmux server, window 1 = watch.
+# Inside tmux: open a window for every running task that has none yet.
+cmd_tmux() {
+  if [[ -z ${TMUX:-} ]]; then
+    local t=(tmux -L cobi) sock
+    if ! "${t[@]}" has-session -t agents 2>/dev/null; then
+      tmux_plugins
+      COBI_ROOT=$R "${t[@]}" -f "$R/tmux/tmux.conf" new-session -d -s agents -n watch "$WATCH_CMD"
+      watch_panes
+    else
+      ensure_watch
+    fi
+    sock=$("${t[@]}" display -p '#{socket_path}')
+    # shellcheck disable=SC2030  # TMUX points at the cobi server only for this subshell
+    ( export TMUX="$sock,0,0"; coi_env; each_task tmux_window )
+    exec "${t[@]}" attach -t agents
+  fi
+  # shellcheck disable=SC2031
+  [[ $TMUX == */cobi,* ]] && ensure_watch   # inside the agents tmux itself
+  coi_env
+  each_task tmux_window
+}
+
+# tmux bar segment: Claude usage limits (account-wide) from the freshest .task/limits.json any agent wrote.
+# Agent-controlled input: only plain numbers get through. Colors follow the tmux/tmux.conf palette.
+cmd_limits() {
+  local f best='' bt=0 ts h hr d now out c
+  for f in "$STATE"/tasks/*/*/clone/.task/limits.json; do
+    [[ -f $f && ! -L $f ]] || continue
+    ts=$(head -c 4096 "$f" | jq -r '.ts // 0' 2>/dev/null) || continue
+    [[ $ts =~ ^[0-9]{1,12}$ ]] && (( ts > bt )) && { bt=$ts; best=$f; }
+  done
+  [[ -n $best ]] || return 0
+  { read -r h; read -r hr; read -r d; } < <(head -c 4096 "$best" | jq -r '.h, .hr, .d' 2>/dev/null) || true
+  now=$(date +%s); out=''
+  pct() {   # $1 label, $2 value -> colored "label N%" or nothing
+    [[ $2 =~ ^[0-9]{1,3}(\.[0-9]+)?$ ]] || return 0
+    local n=${2%.*}
+    if (( n >= 90 )); then c='#b3412f'; elif (( n >= 70 )); then c='#d97757'; else c='#e8e6e3'; fi
+    out+="#[fg=#9a9893]$1 #[fg=$c]$n%"
+  }
+  if [[ $hr =~ ^[0-9]{1,12}$ ]] && (( hr <= now )); then
+    out+='#[fg=#9a9893]5h #[fg=#5c5a56]reset'   # window rolled over since the last report
+  else
+    pct 5h "$h"
+    [[ $hr =~ ^[0-9]{1,12}$ && -n $out ]] && out+="#[fg=#5c5a56] ↻$(( (hr - now) / 3600 ))h$(( (hr - now) % 3600 / 60 ))m"
+  fi
+  [[ -n $out ]] && out+='#[fg=#3a3936] · '
+  pct 7d "$d"
+  (( now - bt > 600 )) && out+="#[fg=#5c5a56] ($(( (now - bt) / 60 ))m ago)"
+  [[ -n $out ]] && printf '%s #[fg=#3a3936]│ ' "$out"
+  return 0
+}
+
+# If the watch window was closed, put it back as the first window of the agents session.
+ensure_watch() {
+  tmux -L cobi list-windows -t agents -F '#W' 2>/dev/null | grep -qx watch && return 0
+  tmux -L cobi new-window -d -b -t 'agents:^' -n watch "$WATCH_CMD"
+  watch_panes
+}
+
+# Window 1: the watch table on top, the audit log of all tasks below. Quitting watch closes the window,
+# so ensure_watch rebuilds both panes. No activity marker: watch redraws every few seconds.
+WATCH_CMD="'$R/bin/cobi' watch; tmux kill-window -t \"\$TMUX_PANE\""
+watch_panes() {
+  tmux -L cobi set -w -t agents:watch monitor-activity off
+  tmux -L cobi split-window -d -v -l 35% -t agents:watch "'$R/bin/cobi' audit"
+}
+
+# coi security events of every task's container, one line each: "time  project/task  level  title".
+# Restarts its tail when tasks come or go; a missing log file is picked up once the container writes it.
+cmd_audit() {
+  local files=() labels=() cur='' pid='' t id i
+  trap '[[ -z $pid ]] || { pkill -P "$pid"; kill "$pid"; } 2>/dev/null' EXIT
+  echo "  $C_ACCENT${C_BOLD}✻ audit$C_OFF  ${C_FAINT}coi security events, all tasks$C_OFF"
+  while :; do
+    files=() labels=()
+    for t in "$STATE"/tasks/*/*/meta; do
+      [[ -f $t ]] || continue
+      t=${t%/meta}; id=$(basename "$t"); P=$(basename "$(dirname "$t")"); task_of "$P" "$id"
+      files+=("$HOME/.coi/audit/$NAME.jsonl")
+      labels+=("$P/$id")
+    done
+    if [[ "${files[*]}" != "$cur" ]]; then
+      [[ -z $pid ]] || { pkill -P "$pid"; kill "$pid"; } 2>/dev/null
+      pid='' cur="${files[*]}"
+      if (( ${#files[@]} )); then
+        # One tail per file: the events do not name their container. Their times mix UTC and local.
+        ( for i in "${!files[@]}"; do
+            tail -n 3 -F "${files[i]}" 2>/dev/null | jq -r --unbuffered --arg l "${labels[i]}" 'select(.title and .action != "deduplicated")
+              | (.timestamp | if endswith("Z") then (.[:19] + "Z" | fromdate | strflocaltime("%H:%M:%S")) else .[11:19] end)
+                + "  \($l)  \(.level)  \(.title)"' &
+          done; wait ) &
+        pid=$!
+      fi
+    fi
+    sleep 10
+  done
+}
+
+cmd_version() { echo "cobi $(git -C "$R" describe --tags --always --dirty 2>/dev/null || echo unknown)"; }
+
+# Read-only check of everything cobi needs on this machine; prints how to fix what is missing.
+cmd_doctor() {
+  local bad=0 c fwd
+  probe() {   # label, fix, command...
+    local label=$1 fix=$2; shift 2
+    if "$@" >/dev/null 2>&1; then echo "  ok    $label"; else echo "  FAIL  $label"; echo "        -> $fix"; bad=1; fi
+  }
+  for c in git jq tmux column notify-send; do
+    probe "$c" "sudo apt install git jq tmux bsdextrautils libnotify-bin" command -v "$c"
+  done
+  probe "projects directory $PROJECTS" "create it, or set COBI_PROJECTS" test -d "$PROJECTS"
+  probe "Claude login on this machine" "run claude once and log in (Pro/Max account)" test -s "$HOME/.claude/.credentials.json"
+  probe "coi" "install coi (README, step 2)" command -v coi
+  probe "Incus access" "log out and back in after installing coi; needs the incus-admin group" incus info
+  probe "coi image" "coi build" sh -c 'incus image list coi-default -f csv | grep -q .'
+  probe "sudo rule for nft (network allowlist)" "run the coi installer again and accept the nft rule" sudo -n nft list tables
+  # Docker's FORWARD drop cuts containers off from the network: Claude then hangs at 0 tokens.
+  fwd=$(sudo -n nft list table ip filter 2>/dev/null || true)
+  if [[ $fwd == *"hook forward"*"policy drop"* ]]; then
+    probe "network of Incus containers next to Docker" "README, \"Docker on the same machine\"" test "${fwd/iifname \"incusbr0\"/}" != "$fwd"
+  fi
+  if (( bad )); then echo "not ready: fix the above, then run cobi doctor again"; else echo "ready: cd into a project and run cobi new <id>"; fi
+  return "$bad"
+}
+
+cmd=${1:-}; [[ $# -gt 0 ]] && shift
+case $cmd in
+  new|start|attach|say|diff|try|apply|rm|senior|ls|watch|tmux|limits|audit|doctor|version) "cmd_$cmd" "$@" ;;
+  -h|--help|help|"") usage ;;
+  *) usage 1 ;;
+esac

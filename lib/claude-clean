@@ -1,0 +1,8 @@
+# shellcheck shell=sh
+# Sourced by claude-auto and senior-claude: strip the copied host state from ~/.claude.json (project list, MCP
+# servers) and pre-accept the trust prompt for the workspace. The login stays.
+umask 077
+f=$HOME/.claude.json
+[ -s "$f" ] || echo '{}' > "$f"
+jq --arg d "$PWD" 'del(.mcpServers, .githubRepoPaths) | .projects = {($d): {hasTrustDialogAccepted: true}}' \
+  "$f" > "$f.tmp" && mv -f "$f.tmp" "$f"

@@ -1,0 +1,9 @@
+#!/bin/sh
+# coi [tool] binary for the senior review (cobi senior -> coi run --prompt-file): one headless `claude -p`
+# run, Opus at high effort, on a fresh clone of the agent's branch in a throwaway container.
+# stream-json: the host shows the steps live in a tmux pane (senior-view.jq) and takes the report from the result.
+# Same isolation from the host's Claude setup as claude-auto.
+# shellcheck source=lib/claude-clean
+. /opt/task/claude-clean
+exec claude "$@" --setting-sources project --strict-mcp-config --model opus --effort high \
+  --plugin-dir /opt/task/ponytail-plugin --output-format stream-json --verbose

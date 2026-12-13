@@ -1,0 +1,13 @@
+#!/bin/sh
+# Claude Code statusLine (inside the container): save the account's usage limits for the host's tmux bar
+# (`cobi limits`), and print a short line for Claude's own footer.
+in=$(head -c 262144)
+if printf %s "$in" | jq -e '.rate_limits' >/dev/null 2>&1; then
+  mkdir -p /workspace/.task
+  printf %s "$in" | jq -c --argjson ts "$(date +%s)" \
+    '{h: .rate_limits.five_hour.used_percentage, hr: .rate_limits.five_hour.resets_at,
+      d: .rate_limits.seven_day.used_percentage, ts: $ts}' > /workspace/.task/limits.json.tmp \
+    && mv -f /workspace/.task/limits.json.tmp /workspace/.task/limits.json
+fi
+printf %s "$in" | jq -r '"\(.model.display_name // "claude") · context \((.context_window.used_percentage // 0) | floor)%"' 2>/dev/null
+exit 0

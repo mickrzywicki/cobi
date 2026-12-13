@@ -1,0 +1,236 @@
+# Instrukcja pracy z `cobi`
+
+Jeden feature to jeden agent: prywatny klon repo, osobny kontener coi i Claude w auto mode.
+Agent commituje u siebie. Ty przeglądasz jego pracę, przejmujesz ją i **sam robisz commit i push**.
+
+## Jednorazowo
+
+Instalacja krok po kroku jest w [README](../README.md#install). Na końcu `cobi doctor` powie `ready` albo poda, co poprawić.
+
+Projekty muszą leżeć bezpośrednio w `~/workspace/<projekt>` (inny katalog: `COBI_PROJECTS`) i mieć `origin`.
+
+## Układ pracy w tmux
+
+```bash
+cobi tmux        # poza tmux: otwiera (albo wznawia) sesję agentów
+```
+
+Agenci mają **osobny serwer tmux** (`tmux -L cobi`) z wyglądem z `tmux/tmux.conf`, a Twój zwykły tmux zostaje nietknięty.
+Przy pierwszym uruchomieniu skrypt pobiera wtyczki tmux-sensible i tmux-yank do `state/tmux/`, przypięte do sprawdzonych commitów.
+
+- Okno **1** to `watch`: ponumerowana tabela wszystkich agentów (z nazwą kontenera i numerem okna) oraz powiadomienia z dźwiękiem.
+  - `k`: ubicie kontenera wybranego tasku (pyta o numer i o potwierdzenie). Klon zostaje, więc `cobi start <id>` uruchomi go od nowa.
+  - `r`: usunięcie tasku razem z kontenerem i klonem, jak `cobi rm`. Jeśli agent ma nieprzejęte commity, `rm` odmówi, a `watch` osobno zapyta, czy je porzucić (`--force`).
+  - `q`: wyjście z `watch`.
+- Pod tabelą w oknie 1 jest **log audytu wszystkich tasków** (`cobi audit`): zdarzenia bezpieczeństwa coi, jedna linia na zdarzenie, `czas  projekt/task  poziom  opis`. Nowe taski dołączają same.
+- Kolejne okna to taski: każdy działający task ma okno `projekt/id` z samym agentem. Gdy kontener zniknie (np. `k` w watch), okno zamyka się samo.
+- Nowy task uruchamiasz w oknie z powłoką (`Ctrl-b c`, potem `cd` do projektu i `cobi new <id>`). Task otwiera swoje okno w tej samej sesji.
+
+Pasek na dole:
+
+```
+ ✻ cobi  agents │  ▸1 watch   2 proj/t1 ●   3 proj/t2     5h 42% ↻2h13m · 7d 18% │ ✻ claude agent │ 14:45
+ └─ gdzie jesteś  └─ okna: ▸ bieżące, ● agent coś wypisał  └─ limity Claude           └─ co działa w panelu │ godzina
+```
+
+- Lewa plakietka zmienia się w białe `✻ PREFIX`, gdy wciśniesz `Ctrl-b`, czyli tmux czeka na drugi klawisz.
+- **Limity Claude** (całe konto): `5h` to okno 5-godzinne z czasem do resetu (`↻`), a `7d` to limit tygodniowy. Kolor pomarańczowy oznacza ≥70%, czerwony ≥90%. Dane podaje linia statusu agentów (`lib/statusline`), więc odświeżają się, gdy któryś agent pracuje. Starsze niż 10 minut mają dopisek `(Nm ago)`, a po minięciu resetu okna 5h widać `5h reset`. Twoje sesje Claude poza kontenerami też zużywają limit, ale pasek zobaczy to dopiero przy następnym odczycie agenta.
+- Po prawej widać, co działa w bieżącym panelu: `claude agent` albo program i katalog, np. `zsh in ~/workspace/proj`.
+- Okna można też klikać myszą.
+
+| Skrót | Działanie |
+|---|---|
+| `Ctrl-b w` | lista okien z podglądem (najwygodniejsze przy wielu taskach) |
+| `Ctrl-b <numer>` | przejście do okna o tym numerze |
+| `Ctrl-b n` / `Ctrl-b p` | następne / poprzednie okno |
+| `Ctrl-b c` | nowe okno |
+| `Ctrl-b z` | powiększenie bieżącego panelu (np. tabeli watch bez logu audytu) i powrót |
+| `Ctrl-b d` | odłączenie od tmux, wszystko działa dalej w tle (wracasz przez `cobi tmux`) |
+
+### Dwa poziomy tmux
+
+- **Twój tmux** (powyżej) ma okna z agentami. Uruchamiaj w nim wszystko.
+- **tmux w kontenerze**: tam trafiasz przez `cobi attach <id>`. Ma jedno okno, z Claude, i skróty z tabeli tam nie działają. Wychodzisz przez `Ctrl-b d`, a gdy jesteś zagnieżdżony w swoim tmux, przez `Ctrl-b Ctrl-b d`.
+  Zamiast `attach` lepiej przełączać okna w swoim tmux.
+
+Wyjście z Claude (`/exit`) kończy sesję agenta i zostawia w oknie powłokę kontenera. `cobi start <id>` sam ją zamyka i uruchamia
+agenta od nowa na tym samym klonie. Z `--resume` agent pamięta dotychczasową rozmowę, a konfigurację cobi dostaje aktualną.
+
+## Cykl pracy nad jednym feature
+
+```bash
+cd ~/workspace/proj
+cobi new login-fix                 # 1. klon z origin/main na ai/login-fix, Claude startuje w nowym oknie
+                                   # 2. w oknie agenta wpisujesz zadanie (albo: cobi say login-fix "...")
+                                   #    cobi watch powiadomi, gdy agent skończy albo czeka na Ciebie
+cobi diff login-fix                # 3. przegląd commitów agenta + ostrzeżenia o ryzykownych plikach
+git switch -c feature/login-fix    # 4. Twoja gałąź (apply nie działa na main/master)
+cobi try login-fix bin/test        #    testy u Ciebie, jeszcze bez akceptacji; potem sam wraca na Twoją gałąź
+cobi apply login-fix               # 5. zmiany agenta trafiają do staged, bez commita
+git diff --cached                  # 6. ostatni przegląd
+git commit                         # 7. edytor otwiera się z propozycją opisu od agenta: popraw, zapisz. Push też robisz Ty
+git push -u origin feature/login-fix
+cobi rm login-fix                  # 8. sprzątanie (odmówi, jeśli coś nie zostało przejęte)
+```
+
+**Propozycja commit message.** Po review agent pisze opis całej gałęzi w stylu historii projektu i pokazuje go w podsumowaniu.
+`cobi apply` wypisuje go i podstawia do `git commit`. Przy kolejnych `apply` propozycją są opisy nowych commitów agenta.
+Nie podoba się? `git commit -m "..."` ją pomija. Żeby przerwać commit w edytorze, usuń cały tekst i zapisz: samo zamknięcie edytora zatwierdzi propozycję.
+
+## Modele i automatyczne review
+
+```
+Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
+                   ↓ bramka review (raz na Twoje polecenie)
+                 reviewer: /ponytail:ponytail-review ──uwagi──→ Sonnet poprawia (max 3 rundy)
+                   ↓ "Verdict: Ship"
+                 Senior Dev: świeży kontener + świeży klon, Opus 5.5 (high), claude -p
+                   ├─ CHANGES → uwagi trafiają do agenta jak `cobi say` → reviewer → senior (max 2 razy)
+                   └─ LGTM    → powiadomienie „✓ … is ready” → Twoje `cobi diff`
+```
+
+- **Wykonawca:** Sonnet 5.5 na wysokim wysiłku (`lib/claude-settings.json`). Zadania w tle i lekkie rzeczy Claude Code sam kieruje do Haiku.
+- **Reviewer** (subagent w kontenerze agenta, Opus 5.5 na średnim wysiłku, `lib/agents.json`, świeży kontekst, tylko czyta): uruchamia `/ponytail:ponytail-review` (wtyczka `lib/ponytail-plugin`: skill z ponytail, bez jego hooków) i ocenia zmiany od ostatniego review. Werdykt zapisuje hook `SubagentStop` w `.task/verdict.json` razem z commitem, którego dotyczy.
+- **Bramka** (hook Stop, `lib/review-gate`) zatrzymuje agenta najwyżej raz na Twoje polecenie i każe mu commitować, odpalić reviewera, poprawiać do skutku (max 3 rundy). Raporty subagentów się nie liczą, a subagenci działają na pierwszym planie (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`). Tura bez zmian w kodzie przechodzi bez review.
+- **Senior Dev** (`cobi senior <id>`, automatycznie z `watch`): host robi świeży klon gałęzi agenta z Twojego repo (bez uruchamiania gita w klonie agenta) i odpala w nowym kontenerze jeden przebieg `claude -p` (Opus 5.5, high) z `lib/senior-prompt.md`. Senior najpierw wchodzi w tryb `/ponytail:ponytail` (leniwy senior dev, poziom full), potem patrzy na **całą gałąź** od `main`: ponytail-review plus ocena całości (czy pasuje do repo, czy czegoś brakuje, czy testy przechodzą z czystego checkoutu). Agent nie może go ani pominąć, ani ustawić, bo uruchamia go host.
+  - `watch` odpala go, gdy agent jest `idle`, a reviewer powiedział „Ship” na commicie, którego senior jeszcze nie widział. W tym czasie stan tasku to `senior`, a na pasku tmux widać `◆ senior`.
+  - Na czas review obok agenta otwiera się panel z podglądem pracy seniora, a 30 sekund po werdykcie sam się zamyka (albo od razu po kliknięciu w niego lub klawiszu). Służy tylko do patrzenia. Pełny raport: `senior.md`, zapis kroków: `senior.jsonl` w katalogu tasku.
+  - Uwagi seniora (`SENIOR VERDICT: CHANGES`) zawsze trafiają do agenta, bez wołania Ciebie. Na jedno Twoje polecenie przypadają najwyżej 2 przeglądy seniora. Uwagi z drugiego agent też poprawia i rozlicza w podsumowaniu, ale senior już tego nie sprawdza. Twoja nowa wiadomość do agenta zaczyna liczenie od nowa.
+  - Dostajesz **jedno powiadomienie na końcu**: „is ready” (następny krok: `cobi diff`, `cobi try`) albo „needs your decision” (agent zostawił otwarte uwagi i wyjaśnia je w ostatniej wiadomości; odpowiadasz mu tam).
+  - Ręczne `cobi senior <id>` zawsze uruchamia przegląd i zawsze odsyła uwagi (licznik rund liczy od nowa).
+- Gdy rusza senior, nie dostajesz zwykłego „done”. Bez „Ship” od reviewera dostajesz zwykłe „done”.
+
+To kontrola jakości, nie zabezpieczenie: Twój przegląd przez `cobi diff` zostaje obowiązkowy.
+
+## Testowanie u siebie przed akceptacją
+
+```bash
+cobi try login-fix bin/test        # kod agenta w Twoim repo, testy, powrót na Twoją gałąź
+cobi try login-fix                 # bez komendy: klikasz i uruchamiasz, co chcesz (też w innych terminalach),
+                                   # Enter kończy i wraca na Twoją gałąź
+```
+
+- **Repo jest na kodzie agenta tylko wtedy, gdy `try` działa.** Nie twórz wtedy gałęzi: miałaby w sobie commity agenta. Gdyby tak się stało, `cobi apply` odmówi i wypisze komendy naprawcze.
+- Zamknięty terminal (np. wylogowanie, żeby przetestować rozszerzenie GNOME) zostawia repo na kodzie agenta. Po teście wróć przez `git switch <gałąź>`.
+- Commity agenta mają autora `cobi agent`. Twoje nazwisko w `git log` oznacza commit zrobiony przez Ciebie.
+- **Niczego nie akceptujesz.** Nic nie trafia do staged, a `cobi diff` dalej pokazuje całą pracę jako nieprzejętą.
+- Testujesz w swoim zwykłym katalogu, więc masz swój `.env`, zależności i bazę. Przed `try` drzewo musi być czyste.
+- Gdy komenda się nie powiedzie, cobi pyta, czy wysłać agentowi koniec wyniku (150 linii). Sprawdź, czy nie ma tam sekretów.
+- Gdy agent poprawi, powtarzasz tę samą komendę: `try` bierze jego najnowszy commit.
+- Problem zauważony ręcznie opisujesz przez `cobi say login-fix "..."`.
+- **Kod agenta działa wtedy na Twoim komputerze, poza kontenerem.** Najpierw przejrzyj `cobi diff`. Przy zmianach w ryzykownych plikach (skrypty, Makefile) `try` pyta przed uruchomieniem komendy.
+
+## Poprawki (review → agent → apply)
+
+Zasada: **przeglądasz na `diff`, a `apply` oznacza akceptację**. Dopóki praca agenta Ci się nie podoba, nie przejmuj jej, tylko odsyłaj uwagi.
+
+```bash
+cobi diff login-fix                     # 1. co agent zrobił od ostatniego apply
+cobi say login-fix "dodaj test na pusty login"   # 2a. krótka uwaga
+cobi say login-fix < review.md          # 2b. dłuższe uwagi z pliku: trafiają jako JEDNA wiadomość
+                                        #     (watch zawoła Cię, gdy agent skończy)
+cobi diff login-fix                     # 3. tylko nowe commity agenta
+cobi apply login-fix                    # 4. akceptacja: zmiany w staged
+git commit -m "..." && git push         # 5. Ty
+```
+
+`review.md` piszesz gdziekolwiek u siebie (np. `/tmp/review.md`). Uwagi z PR na GitHubie po prostu wklejasz do tego pliku z linkiem do linii. `say` niczego nie zapisuje w klonie agenta, tylko wkleja tekst w jego okno.
+
+### Twoje własne poprawki
+
+Możesz po `apply` sam poprawić kod i zacommitować. Kolejne `apply` przenosi tylko nowe commity agenta i **scala je trójstronnie (3-way)** z Twoimi zmianami, więc drobne poprawki obok siebie się nie gryzą. Agent nie widzi Twoich poprawek, więc jeśli są ważne dla dalszej pracy, napisz mu o nich przez `say`.
+
+### Konflikt przy `apply`
+
+Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zostawia znaczniki konfliktu (`<<<<<<<`) i **nie** uznaje zmian za przejęte.
+
+- Rezygnacja: `git reset --hard`. Wracasz do stanu sprzed `apply`, które wymaga czystego drzewa, więc nic swojego nie tracisz.
+- Rozwiązanie: popraw pliki, `git add`, potem `cobi apply <id> --resolved`. To odmówi, dopóki zostały nierozwiązane pliki.
+- `cobi rm` odmówi, dopóki taki konflikt nie zostanie rozwiązany (albo dasz `--force`).
+
+### Gdy `main` się przesunie
+
+- Aktualizujesz **swoją** gałąź feature sam (`git rebase origin/main` albo merge). Agent dalej pracuje na starej bazie, a kolejne `apply` scalą się na Twojej gałęzi.
+- Jeśli agent naprawdę potrzebuje nowego kodu z `main`: przejmij wszystko (`apply`), `cobi rm`, potem `cobi new` od świeżego `main`. Kontenery są tanie.
+- Host celowo nigdy nie wpycha niczego do klonu agenta: `git push` do klonu uruchomiłby na hoście jego (zatrutą) konfigurację.
+
+## Kilka tasków naraz
+
+- Każdy task ma osobny klon, osobną gałąź `ai/<id>`, osobny kontener i osobne okno.
+- `cobi ls` / `cobi watch` pokazują wszystkie taski ze wszystkich projektów. Stany w `watch`: `● working` pracuje, `⚑ needs you` czeka na zgodę, `✓ your turn` skończył, `◆ senior` trwa review seniora, `! no activity` długo milczy, `■ frozen` zamrożony przez coi, `○ stopped` brak kontenera.
+- Po zamknięciu terminala albo restarcie `cobi tmux` wraca do sesji agentów i otwiera okno dla każdego działającego tasku, a okno `watch` z logiem audytu odtwarza, jeśli go nie ma. Taski bez kontenera uruchamiasz przez `cobi start <id>`.
+- `apply` z dwóch tasków na tę samą gałąź może trafić na konflikt. Postępujesz wtedy jak w sekcji „Konflikt przy `apply`”.
+
+## Komendy
+
+| Komenda | Gdzie | Działanie |
+|---|---|---|
+| `cobi new <id> [gałąź]` | projekt | nowy klon i kontener, Claude startuje |
+| `cobi start <id> [--resume]` | projekt | ponowne uruchomienie agenta na istniejącym klonie; `--resume` kontynuuje ostatnią rozmowę |
+| `cobi attach <id>` | projekt | wejście do tmux agenta w kontenerze |
+| `cobi say <id> "tekst"` | projekt | wpisanie tekstu agentowi |
+| `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
+| `cobi diff <id>` | projekt | nieprzejęte commity i ryzykowne pliki |
+| `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
+| `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way) |
+| `cobi apply <id> --resolved` | projekt | po rozwiązaniu konfliktu: uznanie zmian za przejęte |
+| `cobi senior <id>` | projekt | przegląd seniora teraz (świeży kontener i klon); uwagi idą do agenta |
+| `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
+| `cobi ls` | wszędzie | tabela tasków |
+| `cobi watch` | wszędzie | tabela na żywo, powiadomienia; `k` ubija kontener, `r` usuwa task, `q` wychodzi |
+| `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel okna watch) |
+| `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
+| `cobi tmux` | wszędzie | sesja agentów (poza tmux) albo brakujące okna tasków (w tmux) |
+| `coi monitor` / `coi audit` / `coi top` | wszędzie | bezpieczeństwo, zdarzenia, zasoby |
+| `coi kill <nazwa>` | wszędzie | twarde zatrzymanie kontenera |
+
+## Gdy coś nie działa
+
+| Objaw | Przyczyna i rozwiązanie |
+|---|---|
+| Claude w kontenerze pisze `Login expired · Please run /login` | coi kopiuje logowanie z hosta tylko przy starcie kontenera, a token na hoście się odświeżył. Wyjdź z Claude (`/exit`), potem `cobi start <id>`: nowy kontener dostanie świeżą kopię. Nie loguj się w kontenerze. |
+| Claude „myśli” bez końca, 0 tokenów, a na hoście internet działa (raz po restarcie komputera tak, raz nie) | Docker ustawił w firewallu `FORWARD policy drop` i odciął kontenery Incusa. Patrz [Docker i Incus na jednym komputerze](#docker-i-incus-na-jednym-komputerze). |
+| Ustawienia Claude z hosta (advisor, hooki, wtyczki, MCP, `CLAUDE.md`) nie działają w kontenerze | Tak ma być. cobi ma własną konfigurację, patrz [Konfiguracja Claude tylko dla cobi](#konfiguracja-claude-tylko-dla-cobi). |
+| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Monitoring coi zamroził kontener. Przyczynę pokaże `coi audit`. Jeśli to fałszywy alarm: `coi kill <nazwa>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
+| Agent nie może pobrać pakietu albo strony | Domeny nie ma na allowliście. Sprawdź w `coi audit`, potem dopisz ją do `allowed_domains` w `coi/config.toml` (subdomeny wpisuje się osobno). |
+| Okno agenta zniknęło | Claude się zakończył. Uruchom go ponownie: `cobi start <id>`. |
+| `cobi rm` odmawia | Agent ma commity, których nie przejąłeś: `cobi diff <id>`. Porzucenie ich: `--force`. |
+| Po `coi kill` zostały zablokowane pliki w klonie | coi blokuje chronione pliki (`chattr +i`) na czas pracy kontenera, a twarde ubicie pomija ich odblokowanie. `cobi rm` sam uruchamia wtedy pusty kontener na klonie, który je odblokowuje, i kasuje jeszcze raz. |
+| `cobi apply` odmawia | Jesteś na `main`/`master`, masz niezacommitowane zmiany albo patch się nie nakłada. Komunikat mówi, które z tych. |
+| Skróty `Ctrl-b` nie działają | Nie jesteś w tmux (`cobi tmux`) albo jesteś w tmux kontenera (`Ctrl-b d`). |
+
+## Konfiguracja Claude tylko dla cobi
+
+Twoja konfiguracja na hoście (`~/.claude`) i konfiguracja cobi są rozdzielone: zmiana jednej nie wpływa na drugą.
+
+| Plik | Co ustawia |
+|---|---|
+| `lib/claude-settings.json` | agent: model, effort, motyw, zmienne, hooki, pasek stanu |
+| `lib/cobi-CLAUDE.md` | agent: `CLAUDE.md` dla cobi, zasady pracy w kontenerze; tu dopisuj własne |
+| `lib/karpathy-guidelines.md` | agent: zasady pisania kodu, zawsze wczytane ([źródło](https://github.com/multica-ai/andrej-karpathy-skills)) |
+| `lib/agents.json` | reviewer |
+| `lib/senior-claude`, `lib/senior-prompt.md` | senior: model, effort i polecenie |
+| `lib/ponytail-plugin/` | skille ponytail |
+
+Zmiany działają od następnego startu Claude: `/exit`, potem `cobi start <id> --resume` (rozmowa zostaje). Kontener widzi te pliki tylko do odczytu. Z hosta wchodzi
+samo logowanie. Ustawienia i `CLAUDE.md` z repozytorium projektu działają normalnie.
+
+## Docker i Incus na jednym komputerze
+
+Docker domyślnie blokuje przekazywanie ruchu (`FORWARD policy drop`), co odcina też kontenery Incusa. Blokada zostaje, bo
+chroni kontenery przed siecią lokalną. Dodajemy tylko wyjątek: kontenery Incusa mogą łączyć się na zewnątrz i dostają
+odpowiedzi, ale nikt z sieci nie połączy się z nimi. Reguły pochodzą z
+[dokumentacji Incusa](https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/). Raz, z sudo:
+
+```bash
+sudo mkdir -p /etc/systemd/system/docker.service.d
+sudo tee /etc/systemd/system/docker.service.d/incus.conf <<'EOF'
+[Service]
+ExecStartPost=-/usr/sbin/iptables -I DOCKER-USER -i incusbr0 -j ACCEPT
+ExecStartPost=-/usr/sbin/iptables -I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+EOF
+sudo systemctl daemon-reload
+```
+
+Docker doda je przy każdym swoim starcie. Allowlisty coi to nie zmienia, pilnuje jej osobna tabela `ip coi`.
+Ostrzeżenie `iptables sudo` w `coi health` można zignorować: nie dajemy coi dodatkowego sudo.

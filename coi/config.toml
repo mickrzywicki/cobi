@@ -1,0 +1,39 @@
+# coi config used by `cobi` (rendered to state/coi.toml and passed as COI_CONFIG,
+# layered on top of ~/.coi/config.toml). @TASK_LIB@ becomes this repo's lib/ directory.
+
+[tool]
+name = "claude"
+permission_mode = "interactive"   # no bypass flag; lib/claude-auto starts Claude in auto mode
+binary = "/opt/task/claude-auto"
+
+# Wrapper + status hook, read-only so the agent cannot change them.
+[[mounts.default]]
+host = "@TASK_LIB@"
+container = "/opt/task"
+readonly = true
+
+[network]
+mode = "allowlist"
+# No DNS servers here on purpose: coi resolves these on the host. Listing 8.8.8.8 would allow DNS tunneling.
+# Subdomains are separate entries. Find blocked hosts with `coi audit`.
+allowed_domains = [
+  "api.anthropic.com",
+  "platform.claude.com",
+  "registry.npmjs.org",
+  "pypi.org",
+  "files.pythonhosted.org",
+]
+
+[monitoring]
+enabled = true
+# Counts all container disk reads, incl. its own programs on first run. Defaults (50 MB, 10 MB/s)
+# pause at Claude startup (155 MB, 77 MB/s); first python/git use hit 257 MB at 128 MB/s.
+file_read_threshold_mb = 500
+file_read_rate_mb_per_sec = 200
+auto_pause_on_high = true
+
+[git]
+protected_branches = ["main", "master"]
+
+[ssh]
+forward_agent = false

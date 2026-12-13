@@ -1,0 +1,5 @@
+{
+  "name": "ponytail",
+  "version": "5.3.3",
+  "description": "Two skills from the ponytail plugin by Dietrich Gebert (MIT, see LICENSE), without its hooks: ponytail-review (reviewer and senior) and ponytail (the senior's mindset)."
+}

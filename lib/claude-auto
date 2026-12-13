@@ -1,0 +1,20 @@
+#!/bin/sh
+# coi [tool] binary: start Claude Code in auto mode (safe actions run, risky ones are blocked or asked) with
+# cobi's own setup. Settings live in claude-settings.json, the reviewer in agents.json (both mounted read-only).
+# coi copies the host's ~/.claude into the container; none of it may change this setup, so:
+#   --setting-sources project   no host settings, CLAUDE.md, hooks or advisor; the project's own still apply
+#   --strict-mcp-config         no MCP servers or claude.ai connectors
+# shellcheck source=lib/claude-clean
+. /opt/task/claude-clean
+# Keep the /diff panel closed: it opens by itself on edits, and "closed" is remembered only in this file.
+mkdir -p "$HOME/.claude/plugins/store"
+echo '{"open": false}' > "$HOME/.claude/plugins/store/cc-plugin-diff_builtin-3903e77c01b1.json"
+# The host's CLAUDE.md goes, so coi's description of the sandbox in it is passed separately, then
+# cobi's own CLAUDE.md and the coding guidelines: always on, not a skill the model may skip.
+# As a file: coi's monitoring scans command lines, and this text in one sets off false alarms every 2 seconds.
+cat "$HOME/SANDBOX_CONTEXT.md" /opt/task/cobi-CLAUDE.md /opt/task/karpathy-guidelines.md > "$HOME/cobi-prompt.md" 2>/dev/null
+# Snapshot off: otherwise a resumed conversation keeps the system prompt it started with and ignores changes here.
+# --model: otherwise a resumed conversation stays on its old model, whatever the settings say.
+exec claude --model "$(jq -r .model /opt/task/claude-settings.json)" --system-prompt-snapshot off --setting-sources project --strict-mcp-config \
+  --settings /opt/task/claude-settings.json --permission-mode auto --agents "$(cat /opt/task/agents.json)" \
+  --plugin-dir /opt/task/ponytail-plugin --append-system-prompt-file "$HOME/cobi-prompt.md" "$@"

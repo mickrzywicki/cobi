@@ -1,0 +1,43 @@
+#!/bin/sh
+# Claude Code hooks (inside the container) for the review loop:
+#   review-gate          Stop: before the agent hands over changed work, send it back once to run the reviewer.
+#   review-gate reset    UserPromptSubmit: a new prompt from the user re-arms the gate.
+#   review-gate verdict  SubagentStop: record the reviewer's verdict and the commit it saw (.task/verdict.json);
+#                        the host starts the senior review when it says Ship (cobi watch / cobi senior).
+# At most one block per user prompt: any later stop in the same turn passes and records the state as reviewed.
+# Subagent reports also arrive as prompts (<agent-message ...>) and must not re-arm it. A stop right after a
+# block (stop_hook_active) always passes, as Claude Code asks of Stop hooks. A turn with no changes is never blocked.
+# Untracked files are ignored: test runs leave caches behind, and only committed work can be applied.
+in=$(head -c 1048576)
+cd /workspace 2>/dev/null || exec /opt/task/status-hook idle </dev/null
+case ${1:-} in
+  reset)
+    case $(printf %s "$in" | jq -r '.prompt // ""' 2>/dev/null) in
+      "<agent-message "*|"<task-notification"*) ;;   # a subagent talking, not the user
+      *"Senior review of the whole branch (round "*) rm -f .task/gated ;;
+      *) rm -f .task/gated; : > .task/asked ;;   # from the user: the host counts senior rounds from here
+    esac
+    exit 0 ;;
+  verdict)
+    [ "$(printf %s "$in" | jq -r '.agent_type // ""' 2>/dev/null)" = reviewer ] || exit 0
+    # Newer Claude Code: the report is the subagent's SubagentHandback call, the last message is then empty.
+    t=$(printf %s "$in" | jq -r '.agent_transcript_path // ""' 2>/dev/null)
+    msg=$(jq -rs '[.[].message.content? | arrays[] | select(.name? == "SubagentHandback") | .input.message] | last // empty' "$t" 2>/dev/null)
+    [ -n "$msg" ] || msg=$(printf %s "$in" | jq -r '.last_assistant_message // empty' 2>/dev/null)
+    [ -n "$msg" ] || exit 0
+    ship=false
+    case $msg in *"Verdict: Ship"*|*"Looks good. Ship"*) ship=true ;; esac
+    [ -z "$(git status --porcelain -uno)" ] || ship=false   # the senior only sees committed work
+    printf '{"sha":"%s","ship":%s}\n' "$(git rev-parse -q HEAD)" "$ship" > .task/verdict.json
+    exit 0 ;;
+esac
+key="$(git rev-parse -q HEAD) $(git status --porcelain -uno | sha256sum | cut -c1-16)"
+if [ -e .task/gated ] || [ "$(cat .task/reviewed 2>/dev/null)" = "$key" ] \
+  || [ "$(printf %s "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = true ]; then
+  printf '%s\n' "$key" > .task/reviewed
+  exec /opt/task/status-hook idle </dev/null
+fi
+: > .task/gated
+cat <<'JSON'
+{"decision":"block","reason":"Review gate: before handing this work to the user, commit it, then run the `reviewer` subagent in the foreground and wait for its report. If it finds real problems, fix them, commit and run the reviewer again: at most 3 reviewer rounds, counted from this message. Rounds from earlier messages do not count: new commits always get at least one review, however small. If it still does not say Ship after 3 rounds, stop and tell the user what is left. Then write a proposed commit message for the whole branch to /workspace/.task/commit-msg (replace an older one): the user squashes your commits into one. Follow the style and language of the project's git log; first line up to 72 characters, then a blank line and what changed and why, without the review history. Then give your final summary (what the review found and what you changed) and show that message in it. After you finish, a senior developer reviews the whole branch on a fresh checkout; their notes may come back to you as a new message. If you are only asking the user a question, say so and stop."}
+JSON

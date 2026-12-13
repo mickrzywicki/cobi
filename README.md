@@ -7,20 +7,67 @@ Linux. Every task gets its own private git clone and its own container. The agen
 and a "senior" check its work, and you get one notification when it is ready. Then you test it on your machine, take it
 over as staged changes and commit it under your own name.
 
-```
- you ── cobi new login-fix ──▶ container with a private clone
-                                 agent writes and commits ◀─┐
-                                 reviewer checks ───────────┤ notes
-                               fresh container               │
-                                 senior checks the branch ──┘
- you ◀─ "login-fix is ready"
- you ── cobi diff / cobi try / cobi apply ──▶ git commit, git push: yours
+```mermaid
+flowchart TD
+    start(["You: cobi new login-fix"]) --> agent["Agent writes and commits<br/>in its own clone and container"]
+    agent --> reviewer{"Reviewer<br/>checks the changes"}
+    reviewer -->|"notes, at most 3 rounds"| agent
+    reviewer -->|"Ship"| senior{"Senior checks the whole branch<br/>in a fresh container"}
+    senior -->|"notes, at most 2 reviews"| agent
+    senior -->|"LGTM"| ready(["Notification: is ready"])
+    reviewer -->|"Ship, after the 2nd senior review"| ready
+    agent -.->|"notes still open"| decide(["Notification: needs your decision"])
+    decide -->|"You: cobi say"| agent
+    ready --> test{"You: cobi diff, cobi try"}
+    test -->|"not good yet: cobi say"| agent
+    test -->|"good"| apply["You: cobi apply<br/>changes land staged on your branch"]
+    apply --> push["You: git commit, git push"]
+    push --> remove(["You: cobi rm login-fix"])
 ```
 
 - **No keys in the container.** No SSH agent, no GitHub token, no git remote. The agent cannot push anywhere.
 - **Network allowlist.** Only the Anthropic API and the npm and PyPI registries, until you add more.
 - **Your repo stays yours.** The agent's commits never land on your branches, and cobi never commits or pushes.
 - **Several tasks at once**, side by side in tmux.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    you(["You"])
+    remote[("Your git remote")]
+    net["Allowlist: Anthropic API,<br/>npm, PyPI"]
+
+    subgraph host["Your machine"]
+        cobi["cobi"]
+        repo["Your repo"]
+        clone["Private clone"]
+        coi["coi"]
+        incus["Incus"]
+    end
+    subgraph box["Task container"]
+        agent["Claude Code:<br/>agent and reviewer"]
+    end
+    subgraph fresh["Senior container, removed after the review"]
+        senior["Claude Code:<br/>senior"]
+    end
+
+    you -->|"commands"| cobi
+    you -->|"commit"| repo
+    repo -->|"push, only you"| remote
+    cobi -->|"fetch, stage"| repo
+    cobi -->|"creates"| clone
+    cobi --> coi
+    coi --> incus
+    incus --> agent
+    incus --> senior
+    clone <-->|"mounted"| agent
+    agent --> net
+    senior --> net
+```
+
+Every task has its own clone and container. The senior gets a fresh copy of the agent's commits. Neither container has
+your repo, your keys or a git remote in it.
 
 ## Install
 

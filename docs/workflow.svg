@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 500" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, Helvetica, Arial, sans-serif">
+  <title id="t">How cobi works</title>
+  <desc id="d">You give a task. In isolated containers an agent writes and commits, a reviewer checks every change and a senior checks the whole branch; their notes go back to the agent. You are notified, test the result, send it back or take it over, then commit and push it yourself.</desc>
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#7dd3fc"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#fbbf24"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#4ade80"/></marker>
+    <style>
+      .panel { fill: #172033; stroke: #334155; stroke-width: 1.5 }
+      .card { stroke-width: 2 }
+      .you { fill: #12352a; stroke: #4ade80 }
+      .ai { fill: #14304a; stroke: #7dd3fc }
+      .head { font-size: 15px; font-weight: 700; letter-spacing: 1.5px }
+      .name { font-size: 22px; font-weight: 700; fill: #f8fafc }
+      .sub { font-size: 17px; fill: #cbd5e1 }
+      .code { font-size: 16px; fill: #86efac; font-family: ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace }
+      .note { font-size: 16px; fill: #fbbf24 }
+      .line { fill: none; stroke-width: 2.5 }
+      .go { stroke: #7dd3fc; marker-end: url(#b) }
+      .back { stroke: #fbbf24; stroke-dasharray: 7 5; marker-end: url(#o) }
+      .done { stroke: #4ade80; marker-end: url(#g) }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1178" height="498" rx="18" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+
+  <!-- you, before -->
+  <rect class="panel" x="24" y="24" width="236" height="452" rx="14"/>
+  <text class="head" x="44" y="58" fill="#4ade80">YOUR MACHINE</text>
+  <rect class="card you" x="44" y="82" width="196" height="96" rx="12"/>
+  <g text-anchor="middle">
+    <text class="name" x="142" y="122">Give a task</text>
+    <text class="code" x="142" y="153">cobi new</text>
+  </g>
+  <text class="sub" x="44" y="226">Every task gets its</text>
+  <text class="sub" x="44" y="250">own container and its</text>
+  <text class="sub" x="44" y="274">own copy of the code.</text>
+  <text class="sub" x="44" y="316">Run several at once.</text>
+
+  <!-- containers -->
+  <rect class="panel" x="316" y="24" width="444" height="452" rx="14"/>
+  <text class="head" x="336" y="58" fill="#7dd3fc">ISOLATED CONTAINERS</text>
+  <rect class="card ai" x="336" y="82" width="404" height="96" rx="12"/>
+  <rect class="card ai" x="336" y="264" width="176" height="96" rx="12"/>
+  <rect class="card ai" x="564" y="264" width="176" height="96" rx="12"/>
+  <g text-anchor="middle">
+    <text class="name" x="538" y="122">Agent</text>
+    <text class="sub" x="538" y="152">writes and commits</text>
+    <text class="name" x="424" y="304">Reviewer</text>
+    <text class="sub" x="424" y="334">checks changes</text>
+    <text class="name" x="652" y="304">Senior</text>
+    <text class="sub" x="652" y="334">checks it all again</text>
+    <text class="note" x="538" y="227">notes</text>
+    <text class="sub" x="538" y="412">No keys. No git remote. Limited network.</text>
+    <text class="sub" x="538" y="444">Isolation by coi and Incus</text>
+  </g>
+
+  <!-- you, after -->
+  <rect class="panel" x="920" y="24" width="236" height="452" rx="14"/>
+  <text class="head" x="940" y="58" fill="#4ade80">YOUR MACHINE</text>
+  <rect class="card you" x="940" y="82" width="196" height="96" rx="12"/>
+  <rect class="card you" x="940" y="220" width="196" height="96" rx="12"/>
+  <rect class="card you" x="940" y="358" width="196" height="96" rx="12"/>
+  <g text-anchor="middle">
+    <text class="name" x="1038" y="122">Test it</text>
+    <text class="code" x="1038" y="153">cobi try</text>
+    <text class="name" x="1038" y="260">Take it over</text>
+    <text class="code" x="1038" y="291">cobi apply</text>
+    <text class="name" x="1038" y="398">Commit, push</text>
+    <text class="sub" x="1038" y="429">only you can</text>
+  </g>
+
+  <!-- arrows -->
+  <path class="line go" d="M240 130H334"/>
+  <path class="line go" d="M400 178V262"/>
+  <path class="line go" d="M512 312H562"/>
+  <path class="line back" d="M470 264V180"/>
+  <path class="line back" d="M606 264V180"/>
+  <path class="line done" d="M740 312H826Q840 312 840 298V170Q840 156 854 156H938"/>
+  <path class="line back" d="M940 108H742"/>
+  <path class="line done" d="M1038 178V218"/>
+  <path class="line done" d="M1038 316V356"/>
+  <text class="note" x="840" y="94" text-anchor="middle">not good yet</text>
+  <text x="840" y="342" text-anchor="middle" font-size="16" fill="#4ade80">you get a</text>
+  <text x="840" y="363" text-anchor="middle" font-size="16" fill="#4ade80">notification</text>
+</svg>

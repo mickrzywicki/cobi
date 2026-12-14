@@ -19,6 +19,8 @@ Agenci mają **osobny serwer tmux** (`tmux -L cobi`) z wyglądem z `tmux/tmux.co
 Przy pierwszym uruchomieniu skrypt pobiera wtyczki tmux-sensible i tmux-yank do `state/tmux/`, przypięte do sprawdzonych commitów.
 
 - Okno **1** to `watch`: ponumerowana tabela wszystkich agentów (z nazwą kontenera i numerem okna) oraz powiadomienia z dźwiękiem.
+  - `o`: otwiera okno działającego agenta, który okna nie ma (np. po zamknięciu go albo po restarcie tmux), albo przechodzi do jego okna.
+  - `s`: uruchamia agenta od nowa w nowym oknie (`cobi start`). Pyta, czy kontynuować ostatnią rozmowę. Na stan `○ agent gone`, `○ exited` i `○ stopped`.
   - `k`: ubicie kontenera wybranego tasku (pyta o numer i o potwierdzenie). Klon zostaje, więc `cobi start <id>` uruchomi go od nowa.
   - `r`: usunięcie tasku razem z kontenerem i klonem, jak `cobi rm`. Jeśli agent ma nieprzejęte commity, `rm` odmówi, a `watch` osobno zapyta, czy je porzucić (`--force`).
   - `q`: wyjście z `watch`.
@@ -157,7 +159,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 ## Kilka tasków naraz
 
 - Każdy task ma osobny klon, osobną gałąź `ai/<id>`, osobny kontener i osobne okno.
-- `cobi ls` / `cobi watch` pokazują wszystkie taski ze wszystkich projektów. Stany w `watch`: `● working` pracuje, `⚑ needs you` czeka na zgodę, `✓ your turn` skończył, `◆ senior` trwa review seniora, `! no activity` długo milczy, `■ frozen` zamrożony przez coi, `○ stopped` brak kontenera.
+- `cobi ls` / `cobi watch` pokazują wszystkie taski ze wszystkich projektów. Stany w `watch`: `● working` pracuje, `⚑ needs you` czeka na zgodę, `✓ your turn` skończył, `◆ senior` trwa review seniora, `! no activity` długo milczy, `■ frozen` zamrożony przez coi, `○ exited` Claude wyszedł, `○ agent gone` kontener wstał po restarcie komputera bez agenta (w `cobi ls`: `gone`), `○ stopped` brak kontenera.
 - Po zamknięciu terminala albo restarcie `cobi tmux` wraca do sesji agentów i otwiera okno dla każdego działającego tasku, a okno `watch` z logiem audytu odtwarza, jeśli go nie ma. Taski bez kontenera uruchamiasz przez `cobi start <id>`.
 - `apply` z dwóch tasków na tę samą gałąź może trafić na konflikt. Postępujesz wtedy jak w sekcji „Konflikt przy `apply`”.
 
@@ -177,7 +179,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 | `cobi senior <id>` | projekt | przegląd seniora teraz (świeży kontener i klon); uwagi idą do agenta |
 | `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
 | `cobi ls` | wszędzie | tabela tasków |
-| `cobi watch` | wszędzie | tabela na żywo, powiadomienia; `k` ubija kontener, `r` usuwa task, `q` wychodzi |
+| `cobi watch` | wszędzie | tabela na żywo, powiadomienia; `o` otwiera okno agenta, `s` uruchamia agenta od nowa, `k` ubija kontener, `r` usuwa task, `q` wychodzi |
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel okna watch) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
 | `cobi tmux` | wszędzie | sesja agentów (poza tmux) albo brakujące okna tasków (w tmux) |

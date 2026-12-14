@@ -34,7 +34,7 @@ check '[[ $(git -C "$C" config user.name) == "cobi agent" ]]' "agent commits do 
 check '[[ -f $COBI_STATE/tasks/proj/t1/meta && ! -e $C/meta ]]' "meta outside the mounted clone"
 check '[[ -z $(git -C "$C" status --porcelain) ]]' "hooks file and .task/ are excluded"
 key="$(git -C "$C" rev-parse HEAD) $(git -C "$C" status --porcelain -uno | sha256sum | cut -c1-16)"
-check '[[ $(cat "$C/.task/reviewed") == "$key" ]]' "untouched clone counts as reviewed (same key as lib/review-gate)"
+check '[[ $(cat "$C/.task/reviewed") == "$key" ]]' "untouched clone counts as reviewed (same key as box/review-gate)"
 refused cobi new t1
 
 # A setup that fails half way (a shallow project: its base commit has no parents here) leaves no half task behind.

@@ -36,7 +36,7 @@ Pasek na dole:
 ```
 
 - Lewa plakietka zmienia się w białe `✻ PREFIX`, gdy wciśniesz `Ctrl-b`, czyli tmux czeka na drugi klawisz.
-- **Limity Claude** (całe konto): `5h` to okno 5-godzinne z czasem do resetu (`↻`), a `7d` to limit tygodniowy. Kolor pomarańczowy oznacza ≥70%, czerwony ≥90%. Dane podaje linia statusu agentów (`lib/statusline`), więc odświeżają się, gdy któryś agent pracuje. Starsze niż 10 minut mają dopisek `(Nm ago)`, a po minięciu resetu okna 5h widać `5h reset`. Twoje sesje Claude poza kontenerami też zużywają limit, ale pasek zobaczy to dopiero przy następnym odczycie agenta.
+- **Limity Claude** (całe konto): `5h` to okno 5-godzinne z czasem do resetu (`↻`), a `7d` to limit tygodniowy. Kolor pomarańczowy oznacza ≥70%, czerwony ≥90%. Dane podaje linia statusu agentów (`box/statusline`), więc odświeżają się, gdy któryś agent pracuje. Starsze niż 10 minut mają dopisek `(Nm ago)`, a po minięciu resetu okna 5h widać `5h reset`. Twoje sesje Claude poza kontenerami też zużywają limit, ale pasek zobaczy to dopiero przy następnym odczycie agenta.
 - Po prawej widać, co działa w bieżącym panelu: `claude agent` albo program i katalog, np. `zsh in ~/workspace/proj`.
 - Okna można też klikać myszą.
 
@@ -91,10 +91,10 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
                    └─ LGTM    → powiadomienie „✓ … is ready” → Twoje `cobi diff`
 ```
 
-- **Wykonawca:** Sonnet 5.5 na wysokim wysiłku (`lib/claude-settings.json`). Zadania w tle i lekkie rzeczy Claude Code sam kieruje do Haiku.
-- **Reviewer** (subagent w kontenerze agenta, Opus 5.5 na średnim wysiłku, `lib/agents.json`, świeży kontekst, tylko czyta): uruchamia `/ponytail:ponytail-review` (wtyczka `lib/ponytail-plugin`: skill z ponytail, bez jego hooków) i ocenia zmiany od ostatniego review. Werdykt zapisuje hook `SubagentStop` w `.task/verdict.json` razem z commitem, którego dotyczy.
-- **Bramka** (hook Stop, `lib/review-gate`) zatrzymuje agenta najwyżej raz na Twoje polecenie i każe mu commitować, odpalić reviewera, poprawiać do skutku (max 3 rundy). Raporty subagentów się nie liczą, a subagenci działają na pierwszym planie (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`). Tura bez zmian w kodzie przechodzi bez review.
-- **Senior Dev** (`cobi senior <id>`, automatycznie z `watch`): host robi świeży klon gałęzi agenta z Twojego repo (bez uruchamiania gita w klonie agenta) i odpala w nowym kontenerze jeden przebieg `claude -p` (Opus 5.5, high) z `lib/senior-prompt.md`. Senior najpierw wchodzi w tryb `/ponytail:ponytail` (leniwy senior dev, poziom full), potem patrzy na **całą gałąź** od `main`: ponytail-review plus ocena całości (czy pasuje do repo, czy czegoś brakuje, czy testy przechodzą z czystego checkoutu). Agent nie może go ani pominąć, ani ustawić, bo uruchamia go host.
+- **Wykonawca:** Sonnet 5.5 na wysokim wysiłku (`box/claude-settings.json`). Zadania w tle i lekkie rzeczy Claude Code sam kieruje do Haiku.
+- **Reviewer** (subagent w kontenerze agenta, Opus 5.5 na średnim wysiłku, `box/agents.json`, świeży kontekst, tylko czyta): uruchamia `/ponytail:ponytail-review` (wtyczka `box/ponytail-plugin`: skill z ponytail, bez jego hooków) i ocenia zmiany od ostatniego review. Werdykt zapisuje hook `SubagentStop` w `.task/verdict.json` razem z commitem, którego dotyczy.
+- **Bramka** (hook Stop, `box/review-gate`) zatrzymuje agenta najwyżej raz na Twoje polecenie i każe mu commitować, odpalić reviewera, poprawiać do skutku (max 3 rundy). Raporty subagentów się nie liczą, a subagenci działają na pierwszym planie (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`). Tura bez zmian w kodzie przechodzi bez review.
+- **Senior Dev** (`cobi senior <id>`, automatycznie z `watch`): host robi świeży klon gałęzi agenta z Twojego repo (bez uruchamiania gita w klonie agenta) i odpala w nowym kontenerze jeden przebieg `claude -p` (Opus 5.5, high) z `box/senior-prompt.md`. Senior najpierw wchodzi w tryb `/ponytail:ponytail` (leniwy senior dev, poziom full), potem patrzy na **całą gałąź** od `main`: ponytail-review plus ocena całości (czy pasuje do repo, czy czegoś brakuje, czy testy przechodzą z czystego checkoutu). Agent nie może go ani pominąć, ani ustawić, bo uruchamia go host.
   - `watch` odpala go, gdy agent jest `idle`, a reviewer powiedział „Ship” na commicie, którego senior jeszcze nie widział. W tym czasie stan tasku to `senior`, a na pasku tmux widać `◆ senior`.
   - Na czas review obok agenta otwiera się panel z podglądem pracy seniora, a 30 sekund po werdykcie sam się zamyka (albo od razu po kliknięciu w niego lub klawiszu). Służy tylko do patrzenia. Pełny raport: `senior.md`, zapis kroków: `senior.jsonl` w katalogu tasku.
   - Uwagi seniora (`SENIOR VERDICT: CHANGES`) zawsze trafiają do agenta, bez wołania Ciebie. Na jedno Twoje polecenie przypadają najwyżej 2 przeglądy seniora. Uwagi z drugiego agent też poprawia i rozlicza w podsumowaniu, ale senior już tego nie sprawdza. Twoja nowa wiadomość do agenta zaczyna liczenie od nowa. Łącznie automatycznych przeglądów jest najwyżej 6 na task, bo agent mógłby podrobić „nową wiadomość” i palić Twoje limity; potem tylko ręcznie: `cobi senior <id>`.
@@ -207,12 +207,12 @@ Twoja konfiguracja na hoście (`~/.claude`) i konfiguracja cobi są rozdzielone:
 
 | Plik | Co ustawia |
 |---|---|
-| `lib/claude-settings.json` | agent: model, effort, motyw, zmienne, hooki, pasek stanu |
-| `lib/cobi-CLAUDE.md` | agent: `CLAUDE.md` dla cobi, zasady pracy w kontenerze; tu dopisuj własne |
-| `lib/karpathy-guidelines.md` | agent: zasady pisania kodu, zawsze wczytane ([źródło](https://github.com/multica-ai/andrej-karpathy-skills)) |
-| `lib/agents.json` | reviewer |
-| `lib/senior-claude`, `lib/senior-prompt.md` | senior: model, effort i polecenie |
-| `lib/ponytail-plugin/` | skille ponytail |
+| `box/claude-settings.json` | agent: model, effort, motyw, zmienne, hooki, pasek stanu |
+| `box/cobi-CLAUDE.md` | agent: `CLAUDE.md` dla cobi, zasady pracy w kontenerze; tu dopisuj własne |
+| `box/karpathy-guidelines.md` | agent: zasady pisania kodu, zawsze wczytane ([źródło](https://github.com/multica-ai/andrej-karpathy-skills)) |
+| `box/agents.json` | reviewer |
+| `box/senior-claude`, `box/senior-prompt.md` | senior: model, effort i polecenie |
+| `box/ponytail-plugin/` | skille ponytail |
 
 Zmiany działają od następnego startu Claude: `/exit`, potem `cobi start <id> --resume` (rozmowa zostaje). Kontener widzi te pliki tylko do odczytu. Z hosta wchodzi
 samo logowanie. Ustawienia i `CLAUDE.md` z repozytorium projektu działają normalnie.

@@ -1,14 +1,14 @@
 # coi config used by `cobi` (rendered to state/coi.toml and passed as COI_CONFIG,
-# layered on top of ~/.coi/config.toml). @TASK_LIB@ becomes this repo's lib/ directory.
+# layered on top of ~/.coi/config.toml). @BOX@ becomes this repo's box/ directory.
 
 [tool]
 name = "claude"
-permission_mode = "interactive"   # no bypass flag; lib/claude-auto starts Claude in auto mode
+permission_mode = "interactive"   # no bypass flag; box/claude-auto starts Claude in auto mode
 binary = "/opt/task/claude-auto"
 
 # Wrapper + status hook, read-only so the agent cannot change them.
 [[mounts.default]]
-host = "@TASK_LIB@"
+host = "@BOX@"
 container = "/opt/task"
 readonly = true
 

@@ -2,10 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
-## Unreleased
+## 0.2.0 - 2026-12-14
 
 - `ls` and `watch` show `gone` when a container came back after a reboot without its agent, instead of its last state.
 - `watch`: `s` starts a task's agent again, `o` opens a window for an agent that has none.
+- Code split by topic: commands in `lib/*.sh`, what goes into the containers in `box/` (was `lib/`).
 
 ## 0.1.1 - 2026-12-14
 

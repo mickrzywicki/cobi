@@ -1,0 +1,119 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2015  # "A && B || die" is meant: die when A or B fails
+# The agent session: new, start, attach, say, rm.
+
+start_session() {
+  [[ -z ${COBI_NO_COI:-} ]] || return 0
+  rm -f -- "$D/.task/status.json"   # stale state from the previous session
+  coi_env
+  hide_inner_status
+  if [[ -n ${TMUX:-} ]]; then
+    tmux new-window -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi shell -w "$D" --slot 1 "${@:2}"
+  else
+    exec coi shell -w "$D" --slot 1 "${@:2}"
+  fi
+}
+
+# The agent runs in coi's own tmux inside the container; hide its status bar so only ours shows.
+# Runs in the background because coi creates that session a few seconds after we start it.
+hide_inner_status() {
+  ( for _ in {1..30}; do
+      in_box tmux set -t "=coi-$NAME:" status off >/dev/null 2>&1 && exit 0
+      sleep 2
+    done ) </dev/null >/dev/null 2>&1 &
+}
+
+cmd_new() {
+  [[ $# -ge 1 && $# -le 2 ]] || usage 1
+  project; task_of "$P" "$1"
+  local branch=${2:-ai/$1} base
+  [[ $branch != -* ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "bad branch name '$branch'"
+  is_protected "$branch" && die "refusing protected branch '$branch'"
+  [[ ! -e $T ]] || die "task '$P/$1' already exists"
+  git -C "$TOP" fetch -q origin
+  base=$(git -C "$TOP" rev-parse --verify -q "refs/remotes/origin/$MAIN^{commit}") || die "no origin/$MAIN"
+
+  mkdir -p "$T"
+  trap '[[ -f $T/meta ]] || rm -rf -- "$T"' EXIT   # a failed setup must not leave a task that new and rm both refuse
+  # Fresh repo + fetch: own object store (no hardlinks to yours), only main, no remotes to push to.
+  git init -q -b "$branch" "$D"
+  git -C "$D" fetch -q --no-tags "$TOP" "$base:refs/heads/$MAIN"
+  git -C "$D" reset -q --hard "$MAIN"
+  # Not your name on commits you did not make; `git log` tells them apart.
+  git -C "$D" config user.name "cobi agent"; git -C "$D" config user.email "agent@cobi.invalid"
+  mkdir -p "$D/.task"
+  printf '%s\n' /.claude/settings.local.json /.task/ >> "$D/.git/info/exclude"
+  # Baseline for review-gate: the untouched clone counts as reviewed (same key format as box/review-gate).
+  printf '%s %s\n' "$base" "$(printf '' | sha256sum | cut -c1-16)" > "$D/.task/reviewed"
+  printf 'branch=%s\nmain=%s\ncreated=%s\n' "$branch" "$MAIN" "$(date +%s)" > "$T/meta"
+  git -C "$TOP" update-ref "$REF/applied" "$base"
+  echo "task $P/$1: clone on '$branch' from origin/$MAIN (${base:0:9})"
+  start_session "$1"
+}
+
+cmd_start() {
+  [[ $# -eq 1 || ( $# -eq 2 && $2 == --resume ) ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  if [[ -n $(container_state "$NAME") ]]; then
+    ! in_box pgrep -x claude >/dev/null || die "agent is running: cobi attach $1"
+    # /exit leaves a shell in the container. Close it, so that coi saves the conversation and removes the container.
+    if in_box tmux send-keys -t "=coi-$NAME:" C-u 'exit' Enter 2>/dev/null; then
+      for _ in {1..60}; do [[ -n $(container_state "$NAME") ]] || break; sleep 1; done
+    fi
+    coi shutdown "$NAME" >/dev/null 2>&1 || true   # container left behind after Claude exited; the clone stays
+  fi
+  start_session "$@"
+}
+
+cmd_attach() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"; coi_env
+  exec coi attach "$NAME"
+}
+
+# Text comes from the arguments, or from stdin (cobi say t1 < review.md).
+# Pasted as one block (bracketed paste) so newlines do not submit half a message; nothing is written into the clone.
+cmd_say() {
+  [[ $# -ge 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"; shift
+  local sess="=coi-$NAME:" msg   # coi's tmux session (exact match), its current window
+  # After /exit a shell is left in that window: it would run the text as commands.
+  # </dev/null: incus exec would swallow the message coming on stdin.
+  in_box pgrep -x claude </dev/null >/dev/null 2>&1 || die "the agent is not running: cobi start ${T##*/} --resume"
+  if [[ $# -gt 0 ]]; then msg=$*; else [[ ! -t 0 ]] || die "give text or pipe it: cobi say <id> < file"; msg=$(cat); fi
+  [[ -n ${msg//[[:space:]]/} ]] || die "empty message"
+  printf '%s' "$msg" | in_box tmux load-buffer -b cobi -
+  in_box tmux paste-buffer -p -d -b cobi -t "$sess"
+  sleep 0.5   # let Claude take the paste before submitting it
+  in_box tmux send-keys -t "$sess" Enter
+}
+
+cmd_rm() {
+  [[ $# -ge 1 && $# -le 2 ]] || usage 1
+  [[ ${2:-} == "" || $2 == --force ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  # Its clone has files locked by coi while the review runs.
+  ! kill -0 "$(cat "$T/senior.lock/pid" 2>/dev/null)" 2>/dev/null || die "a senior review of '$1' is running: wait for it (about a minute), then retry"
+  if [[ -z ${2:-} ]]; then
+    fetch_agent || die "cannot read agent branch; use --force to drop the task"
+    git -C "$TOP" diff --quiet "$REF/applied" "$REF/agent" \
+      || die "agent has commits you have not applied (cobi diff $1); --force drops them"
+  fi
+  if [[ -z ${COBI_NO_COI:-} ]]; then
+    coi_env
+    coi shutdown "$NAME" >/dev/null 2>&1 || true
+    [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: coi kill $NAME"
+  fi
+  # Clone first, meta last: if deleting fails, the task is still there to retry.
+  if ! rm -rf -- "$D" 2>/dev/null; then
+    # coi locks protected paths (chattr +i) while a container runs; a forced kill skips the unlock.
+    # A no-op run on the clone makes coi lock and unlock them again.
+    [[ -n ${COBI_NO_COI:-} ]] || coi run -w "$D" -- true >/dev/null 2>&1 || true
+    rm -rf -- "$D" || die "could not delete $D (locked files? lsattr -d $D/.git/hooks)"
+  fi
+  rm -rf -- "$T"
+  git -C "$TOP" update-ref -d "$REF/agent" 2>/dev/null || true
+  git -C "$TOP" update-ref -d "$REF/applied" 2>/dev/null || true
+  git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
+  echo "removed $P/$1 (uncommitted work in the clone, if any, is gone)"
+}

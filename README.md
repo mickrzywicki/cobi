@@ -103,9 +103,9 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 
 | Role | Model | Where | Configured in |
 |---|---|---|---|
-| Agent | Sonnet 5.5, high effort | the task's container | `lib/claude-settings.json` |
-| Reviewer | Opus 5.5, medium effort | same container, own context | `lib/agents.json` |
-| Senior | Opus 5.5, high effort | fresh container, fresh clone | `lib/senior-claude`, `lib/senior-prompt.md` |
+| Agent | Sonnet 5.5, high effort | the task's container | `box/claude-settings.json` |
+| Reviewer | Opus 5.5, medium effort | same container, own context | `box/agents.json` |
+| Senior | Opus 5.5, high effort | fresh container, fresh clone | `box/senior-claude`, `box/senior-prompt.md` |
 
 1. When the agent finishes, a hook sends it to the reviewer. It fixes what the reviewer finds, at most 3 rounds.
 2. After the reviewer's "Ship", `cobi watch` starts the senior, who looks at the whole branch and runs the tests. A pane
@@ -116,7 +116,7 @@ The reviews use your Claude limits too. They are a quality step, not a security 
 
 ## Make it yours
 
-- **Rules for the agent:** `lib/cobi-CLAUDE.md`. Every agent gets it, plus the project's own `CLAUDE.md`.
+- **Rules for the agent:** `box/cobi-CLAUDE.md`. Every agent gets it, plus the project's own `CLAUDE.md`.
 - **Network:** `allowed_domains` in `coi/config.toml`, for example `rubygems.org`. Every domain is also a way out for data.
 - **Models:** see the table above.
 
@@ -168,8 +168,14 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 
 ```bash
 git pull && cobi doctor
-./test.sh               # offline, needs no coi; run shellcheck bin/cobi too
+./test.sh               # offline, needs no coi
+shellcheck bin/cobi lib/*.sh box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline
 ```
+
+Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`
+new/start/attach/say/rm, `review.sh` diff/try/apply, `senior.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
+`doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
+what the agents run and read.
 
 cobi was developed with coi 0.19.0, Incus 7.7 and Claude Code 2.1.345. Changes are listed in [CHANGELOG.md](CHANGELOG.md);
 versions are git tags. All its files stay in this directory (`state/` holds clones and reports), next to what coi keeps in `~/.coi`.
@@ -181,9 +187,9 @@ versions are git tags. All its files stay in this directory (`state/` holds clon
   it and an independent project, not affiliated with coi.
 - **[agent-machines](https://github.com/K4sku/agent-machines)** by Cezary Kłos: the idea of one machine per task and of
   reviewing an agent like a colleague. It does this on macOS with OrbStack.
-- **[ponytail](lib/ponytail-plugin)** by Dietrich Gebert: the review skills (MIT, included without its hooks).
+- **[ponytail](box/ponytail-plugin)** by Dietrich Gebert: the review skills (MIT, included without its hooks).
 - **[andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills)** by forrestchang: the coding guidelines
-  in `lib/karpathy-guidelines.md` (MIT according to its README), based on Andrej Karpathy's observations.
+  in `box/karpathy-guidelines.md` (MIT according to its README), based on Andrej Karpathy's observations.
 
 ## License
 

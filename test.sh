@@ -4,6 +4,7 @@
 set -euo pipefail
 R=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export TMUX_TMPDIR=$tmp   # never your real cobi tmux server
 export COBI_PROJECTS=$tmp/ws COBI_STATE=$tmp/state COBI_NO_COI=1 GIT_CONFIG_GLOBAL=$tmp/gitconfig
 git config --global user.name test; git config --global user.email test@example.com
 git config --global init.defaultBranch main
@@ -122,6 +123,9 @@ printf '{"state":"\\u001b]0;pwned\\u0007"}' > "$C/.task/status.json"
 check '[[ $(cobi ls) != *pwned* && $(cobi ls) == *"?"* ]]' "ls never prints agent-written text"
 rm "$C/.task/status.json"; ln -s /etc/passwd "$C/.task/status.json"
 check '[[ $(cobi ls) != *root* ]]' "ls ignores a symlinked status file"
+rm "$C/.task/status.json"; printf '{"state":"idle","ts":"08"}' > "$C/.task/status.json"
+check '[[ $(cobi ls) == *idle* ]]' "ls survives a timestamp with a leading zero"
+rm "$C/.task/status.json"; ln -s /etc/passwd "$C/.task/status.json"
 
 printf '{"h":42.3,"hr":%s,"d":95,"ts":%s}' "$(( $(date +%s) + 3700 ))" "$(date +%s)" > "$C/.task/limits.json"
 out=$(cobi limits)
@@ -175,10 +179,33 @@ alert() { printf '{"timestamp":"2026-01-01T10:00:%s.2Z","level":"high","title":"
 { snap 10 "uv sync"; alert 10 400; snap 12 "uv sync"; alert 12 450; snap 14 "npm ci"; alert 14 900; } > "$tmp/home/.coi/audit/$name.jsonl"
 out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 || true)
 check '[[ $out == *"Write 400 MB"*"running: uv sync"*"Write 900 MB"*"running: npm ci"* && $out != *"Write 450"* && $out != *init* ]]' "audit names the suspects, folds a repeat, shows new suspects at once"
+<<<<<<< ours
 printf '{"timestamp":"2026-01-01T10:00:20.1Z","level":"warning","title":"Env scan","description":"bash -c\\n x\\u001b]52;c;eA==\\u0007 %s"}\n' "$(printf 'y%.0s' {1..300})" > "$tmp/home/.coi/audit/$name.jsonl"
 out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 || true)
 out=$(grep -A1 "Env scan" <<< "$out") esc=$'\e'; long=$(awk 'length > 250' <<< "$out")
 check '[[ $out != *"$esc"* && $out == *"bash -c x"* && -z $long ]]' "audit prints event text as one short line, without control characters"
+=======
+esc=$'\e'
+{ snap 10 'bash -c x\u001b[31m\ny\u202e'; alert 10 "$(printf 'bash -c x\\u001b]0;pwned\\u0007\\u202e\\n%04000d' 0)"; } > "$tmp/home/.coi/audit/$name.jsonl"
+out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 | tail -n +2 || true)   # without the colored header
+long=$(grep '.\{300\}' <<< "$out" || true)
+check '[[ $out != *"$esc"* && $out == *"bash -c x"* && -z $long ]]' "audit prints event text as one short line, without control characters"
+rlo=$'\xe2\x80\xae'   # U+202E, right-to-left override
+check '[[ $out != *"$rlo"* ]]' "audit prints nothing that changes the text direction"
+{ snap 30 "uv sync"
+  printf '{"timestamp":"2026-01-01T10:00:31.1Z","level":"high","title":"Sigma rule matched","evidence":{"process":{"pid":8,"command":"gone"}}}\n'
+  snap 32 "uv sync"; } > "$tmp/home/.coi/audit/$name.jsonl"
+out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 || true)
+check '[[ $out == *"↳ process (ended): gone"* ]]' "audit says a process ended when the next snapshot does not have it"
+# coi kills the container because of an alert: no snapshot with its process ever comes.
+lost() {
+  snap 40 "uv sync"
+  printf '{"timestamp":"2026-01-01T10:00:41.1Z","level":"critical","title":"Reverse shell detected","evidence":{"process":{"pid":99,"command":"nc -e /bin/sh"}}}\n'
+}
+lost > "$tmp/home/.coi/audit/$name.jsonl"
+out=$(HOME=$tmp/home TZ=UTC COBI_AUDIT_WAIT=1 timeout 3 "$R/bin/cobi" audit 2>&1 || true)
+check '[[ $out == *"Reverse shell detected"*"↳ process (no snapshot of it): nc -e /bin/sh"* ]]' "audit prints an alert whose process snapshot never comes"
+>>>>>>> theirs
 # The alert names its process before the snapshot that shows it; Claude Code's wrapper around the command is dropped.
 { snap 30 "uv sync"
   printf '{"timestamp":"2026-01-01T10:00:31.1Z","level":"high","title":"Sigma rule matched","description":"cut…","evidence":{"process":{"pid":8,"command":"cut…"}}}\n'
@@ -201,4 +228,188 @@ check '[[ ! -e $COBI_STATE/tasks/proj/t2 ]]' "rm --force drops unapplied work"
 mkdir -p "$tmp/nosudo"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nosudo/sudo"; chmod +x "$tmp/nosudo/sudo"
 check '[[ $(HOME=$tmp PATH=$tmp/nosudo:$PATH cobi doctor) == *"log in"*"sudo rule"*"not ready"* ]]' "doctor says what is missing and how to fix it"
 check '[[ $(cobi version) == "cobi "* ]]' "version"
+
+# Frontend commands (lib/api.sh). Their output is a contract: the TUI is tested against the same files in
+# tests/contract/. COBI_FIXTURES=1 ./test.sh writes those again from the real commands below.
+for t in login-fix api docs old; do cobi new "$t" >/dev/null; done
+clone() { echo "$COBI_STATE/tasks/proj/$1/clone"; }
+box() { echo "coi-$(printf %s "$(clone "$1")" | sha256sum | cut -c1-8)-1"; }
+status() { printf '{"state":"%s","ts":%s}' "$2" "$(date +%s)" > "$(clone "$1")/.task/status.json"; }
+status login-fix working; status api needs_input; status docs idle
+printf '{"sha":"%s","ship":true}' "$(git -C "$(clone docs)" rev-parse HEAD)" > "$(clone docs)/.task/verdict.json"
+printf '{"h":42.3,"hr":%s,"d":95,"ts":%s}' "$(( $(date +%s) + 3700 ))" "$(date +%s)" > "$(clone api)/.task/limits.json"
+
+# Stand-ins: "old" has no container, login-fix has tmux window 2 and shows $tmp/screen.
+mkdir -p "$tmp/stubs" "$tmp/contract"
+cat > "$tmp/stubs/incus" <<EOF2
+#!/bin/sh
+case "\$*" in
+  *$(box old)*) echo '[]' ;;
+  *) echo '[{"status":"Running","last_used_at":"$(date -u -d '1 hour ago' +%FT%T).5Z"}]' ;;
+esac
+EOF2
+cat > "$tmp/stubs/tmux" <<EOF2
+#!/bin/sh
+case "\$*" in
+  *list-windows*) printf '1 watch\n2 proj/login-fix\n' ;;
+  *capture-pane*) cat '$tmp/screen' ;;
+esac
+EOF2
+chmod +x "$tmp/stubs/incus" "$tmp/stubs/tmux"
+front() { PATH=$tmp/stubs:$PATH cobi "$@"; }
+# No control character in any decoded string: a frontend would get a real ESC from "\u001b".
+printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
+
+STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
+LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
+  keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
+    keys == ["beat_min","branch","container","container_status","id","project","senior_rounds","state","verdict","window"]
+    and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
+    and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
+    and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
+  and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
+    and (.hr == null or (.hr | int)) and (.ts | int)))'
+
+front ls --json > "$tmp/contract/ls.json"
+check 'jq -e "$LS_SHAPE" "$tmp/contract/ls.json" >/dev/null' "ls --json: version 1 and the contract's fields and types"
+got=$(jq -r '.tasks[] | "\(.id) \(.state) \(.window) \(.container_status) \(.verdict.ship)"' "$tmp/contract/ls.json" | sort)
+check '[[ $got == "api needs_input null RUNNING null
+docs senior null RUNNING true
+login-fix working 2 RUNNING null
+old stopped null  null" && $(jq -c ".tasks[] | select(.id == \"old\") | .beat_min" "$tmp/contract/ls.json") == null ]]' "ls --json: states, window, container and verdict"
+check '[[ $(jq -c ".limits | [.h, .d]" "$tmp/contract/ls.json") == "[42.3,95]" ]]' "ls --json: limits"
+printf '{"h":"#(id)","d":95,"ts":%s}' "$(date +%s)" > "$(clone api)/.task/limits.json"
+printf '{"state":"\\u001b]0;pwned","ts":%s}' "$(date +%s)" > "$(clone old)/.task/status.json"
+out=$(front ls --json)
+check '[[ $out != *pwned* && $(jq -c .limits <<< "$out") == null ]] && printable <<< "$out"' "ls --json never passes agent-written text on"
+rm "$(clone old)/.task/status.json"
+
+printf '  \342\227\217 Bash(./test.sh)\n    \342\216\277  ok - 41 checks\n\n\342\234\273 Running tests\342\200\246 (12s)\n' > "$tmp/screen"
+front peek login-fix > "$tmp/contract/peek.txt"
+check 'cmp -s "$tmp/screen" "$tmp/contract/peek.txt"' "peek prints the agent's screen"
+(refused front peek old)
+check '[[ $(front peek old 2>&1) == *"no window for proj/old"* ]]' "peek says why it refuses"
+{ for i in {1..250}; do echo "line $i"; done; printf 'a\tb\033]0;pwned\007\302\233c\n%0400d\n' 0; } > "$tmp/screen"
+out=$(front peek login-fix)
+check '[[ $(wc -l <<< "$out") == 200 && $out == *"a b]0;pwnedc"* && -z $(tr -d "\n" <<< "$out" | LC_ALL=C.UTF-8 grep "[[:cntrl:]]") ]]' "peek strips control characters and keeps the last 200 lines"
+check '[[ $(tail -n1 <<< "$out" | wc -c) == 301 ]]' "peek cuts long lines"
+# The pane target, on a real tmux: the agent's pane, also with a second one next to it.
+if command -v tmux >/dev/null; then
+  tmux -L cobi -f /dev/null new-session -d -s agents -n watch "sleep 30"
+  tmux -L cobi new-window -t agents -n proj/login-fix "echo agent-pane; sleep 30"
+  tmux -L cobi split-window -h -t agents:proj/login-fix "echo senior-pane; sleep 30"   # now the active one
+  sleep 1
+  check '[[ $(cobi peek login-fix) == agent-pane* ]]' "peek reads the agent's pane"
+  tmux -L cobi kill-server
+fi
+# The activity hook, fed like Claude Code does.
+hook() { printf '%s' "$2" | COBI_TASK_DIR=$(clone login-fix)/.task "$R/box/activity-hook" "$1"; }
+log=$(clone login-fix)/.task/activity.jsonl
+hook pre  '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/workspace/lib/core.sh"}}'
+hook post '{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"/workspace/lib/core.sh"}}'
+hook pre  '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"./test.sh"}}'
+hook post '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"./test.sh"},"error":"Exit code 1"}'
+hook pre  '{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"reviewer","prompt":"secret"}}'
+hook pre  '{"hook_event_name":"PreToolUse","tool_name":"Grep","tool_input":{"pattern":"secret"}}'
+got=$(jq -r '"\(.phase) \(.tool) \(.summary) \(.ok)"' "$log")
+check '[[ $got == "pre Read /workspace/lib/core.sh null
+post Read /workspace/lib/core.sh true
+pre Bash ./test.sh null
+post Bash ./test.sh false
+pre Agent reviewer null
+pre Grep  null" ]]' "activity hook: one line per tool call, summary and ok"
+cp "$log" "$tmp/activity"
+hook pre "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$(printf '%0300d' 0)\"}}"
+check '[[ $(tail -n1 "$log" | jq -r ".summary | length") == 200 ]]' "activity hook cuts a command at 200 characters"
+for i in {1..3000}; do echo '{}'; done > "$log"; hook pre '{"tool_name":"Bash"}'
+check '[[ $(wc -l < "$log") == 2000 && $(tail -n1 "$log" | jq -r .tool) == Bash ]]' "activity hook keeps the log bounded"
+check '[[ -z $(hook pre "not json") ]] && printf x | COBI_TASK_DIR=/dev/null/x "$R/box/activity-hook" pre' "activity hook never fails or prints"
+cp "$tmp/activity" "$log"
+# cobi events
+mkdir -p "$tmp/home/.coi/audit"
+coi_log=$tmp/home/.coi/audit/$(box login-fix).jsonl
+{ snap 10 "./test.sh"; alert 10 400; snap 12 "./test.sh"; alert 12 450; snap 14 "npm ci"; alert 14 900
+  { snap 20 "./test.sh"; alert 20 500; } | sed 's/T10:00:/T10:01:/'
+  echo '{"timestamp":"2026-01-01T10:01:30Z","level":"high","title":"Sigma rule matched","description":"curl piped into a shell","evidence":{"process":{"pid":6,"command":"cut"}}}'; } > "$coi_log"
+events() { HOME=$tmp/home PATH=$tmp/stubs:$PATH timeout "$@" 2>/dev/null || true; }
+events 4 "$R/bin/cobi" events > "$tmp/contract/events.jsonl"
+ev=$tmp/contract/events.jsonl
+
+EVENT_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
+  def has_keys($k): keys == (["v","ts","task","kind"] + $k | sort);
+  length > 0 and all(.[]; .v == 1 and (.ts | int) and (.task | str and test("^[^/]+/[^/]+$")) and
+    if .kind == "state" then has_keys(["state"]) and (.state | IN('"$STATES"'))
+    elif .kind == "activity" then has_keys(["phase","tool","summary","ok"]) and (.phase | IN("pre","post"))
+      and (.tool | str) and (.summary | str) and (.ok | type | IN("boolean","null"))
+    elif .kind == "audit" then has_keys(["level","title","description","suspects","repeats"])
+      and ([.level, .title, .description] | all(str)) and (.suspects | type == "array" and all(str)) and (.repeats | int)
+    else false end)'
+check 'jq -es "$EVENT_SHAPE" "$ev" >/dev/null' "events: one object a line with the contract's fields and types"
+check '[[ $(jq -r "select(.kind == \"state\") | \"\(.task) \(.state)\"" "$ev" | sort) == "proj/api needs_input
+proj/docs senior
+proj/login-fix working
+proj/old stopped" ]]' "events: the first round has every task once"
+check '[[ $(jq -r "select(.kind == \"activity\") | .task" "$ev" | sort | uniq -c | tr -d " ") == 6proj/login-fix ]]' "events: the activity log"
+check '[[ $(jq -r "select(.kind == \"audit\") | \"\(.ts) \(.repeats) \(.suspects[0])\"" "$ev") == "$(date -d 2026-01-01T10:00:10Z +%s) 0 ./test.sh
+$(date -d 2026-01-01T10:00:14Z +%s) 0 npm ci
+$(date -d 2026-01-01T10:01:20Z +%s) 1 ./test.sh
+$(date -d 2026-01-01T10:01:30Z +%s) 0 ./test.sh" ]]' "events: audit with cobi audit's suspects and folding"
+
+# The same with hostile input.
+{ snap 14 'sh -c \u001b]0;pwned\nnext‮'; alert 14 '900‮​'; snap 16 '‮'; alert 16 800; } > "$coi_log"
+now=$(date +%s)
+printf '%s\n' 'not json' '{"ts":"1","phase":"pre","tool":"Bash","summary":"dropped","ok":null}' \
+  '{"ts":1,"phase":"pre","tool":["dropped"],"summary":"","ok":null}' '[1]' \
+  '{"ts":'"$now"',"phase":"pre","tool":"Bash","summary":"\u001b]0;pwned\u0007\n\u009bx","ok":null,"leak":"dropped"}' >> "$log"
+out=$(events 4 "$R/bin/cobi" events)
+check 'jq -es "$EVENT_SHAPE" <<< "$out" >/dev/null && [[ $(grep -c "\"activity\"" <<< "$out") == 7 && $out != *dropped* ]]' "events: malformed activity lines and unknown keys are dropped"
+check 'printable <<< "$out" && [[ $(jq -cs "[.[] | select(.kind == \"audit\") | .suspects]" <<< "$out") == "[[\"sh -c ]0;pwned next\"],[]]" ]] && [[ $(jq -r "select(.kind == \"activity\" and (.summary | test(\"pwned\"))) | .summary" <<< "$out") == "]0;pwned x" ]]' "events: no control character survives in any string"
+since=$(events 3 "$R/bin/cobi" events --since "$((now - 5))")
+check '[[ $(jq -r "select(.kind == \"audit\") | .ts" <<< "$since") == "" && $(jq -r "select(.kind == \"activity\") | .ts >= $((now - 5))" <<< "$since" | sort -u) == true ]]' "events --since leaves out what is older"
+refused cobi events --since 'x;id'
+for z in 12:00:14+02:00 04:30:14-05:30 10:00:14Z 11:00:14; do
+  printf '{"timestamp":"2026-01-01T%s","level":"info","title":"t"}\n' "$z" > "$coi_log"
+  check '[[ $(TZ=UTC-1 events 3 "$R/bin/cobi" events | jq "select(.kind == \"audit\") | .ts") == "$(date -d 2026-01-01T10:00:14Z +%s)" ]]' "events: time $z"
+done
+printf '%s\n' '{"timestamp":"2026-01-01T10:00:40Z","processes":{"processes":[]}}' \
+  '{"timestamp":"2026-01-01T10:00:41Z","level":"critical","title":"Reverse shell detected","evidence":{"process":{"pid":99,"command":"nc -e /bin/sh"}}}' > "$coi_log"
+check '[[ $(COBI_AUDIT_WAIT=1 events 4 "$R/bin/cobi" events | jq -c "select(.kind == \"audit\") | .suspects") == "[\"nc -e /bin/sh\"]" ]]' "events: an alert whose process snapshot never comes"
+rm "$coi_log"
+
+# The log is the agent's: no symlinks, neither the file nor its directory.
+mkdir "$tmp/secret"; echo '{"ts":1,"phase":"pre","tool":"Read","summary":"SECRET","ok":null}' > "$tmp/secret/activity.jsonl"
+rm "$log"; ln -s "$tmp/secret/activity.jsonl" "$log"
+dir=$(clone api)/.task; mv "$dir" "$tmp/api-task"; ln -s "$tmp/secret" "$dir"
+mkfifo "$(clone docs)/.task/activity.jsonl"
+out=$(events 3 "$R/bin/cobi" events)
+check '[[ $(grep -c "\"state\"" <<< "$out") == 4 && $out != *SECRET* ]]' "events ignores a symlinked log, a symlinked .task and a fifo"
+rm "$log" "$dir" "$(clone docs)/.task/activity.jsonl"; mv "$tmp/api-task" "$dir"
+
+# Live: new lines once (also after the hook trimmed the file), state changes, tasks that come and go; and nothing
+# is left running after a kill -9.
+line() { printf '{"ts":%s,"phase":"pre","tool":"Bash","summary":"%s","ok":null}\n' "$(date +%s)" "$1" >> "$log"; }
+line first
+HOME=$tmp/home PATH=$tmp/stubs:$PATH "$R/bin/cobi" events > "$tmp/live" 2>/dev/null & pid=$!
+waitfor() { for _ in {1..100}; do grep -q "$1" "$tmp/live" && return 0; sleep 0.1; done; return 1; }
+check 'waitfor first' "events: streams"
+line second; check 'waitfor second' "events: a new line comes through"
+echo '{"timestamp":"2026-01-01T10:00:00Z","level":"info","title":"late alert"}' > "$coi_log"
+check 'waitfor "late alert"' "events: a new security event comes through"
+tail -n 1 "$log" > "$tmp/trimmed"; mv "$tmp/trimmed" "$log"; line third
+check 'waitfor third && [[ $(grep -c second "$tmp/live") == 1 ]]' "events: nothing twice after the log was trimmed"
+status login-fix needs_input; check 'waitfor "login-fix.*needs_input"' "events: a state change"
+cobi new late >/dev/null; check 'waitfor proj/late' "events: a new task"
+cobi rm late --force >/dev/null; sleep 3; cobi new late >/dev/null
+for _ in {1..100}; do [[ $(grep -c '"proj/late".*"state"' "$tmp/live") == 2 ]] && break; sleep 0.1; done
+check '[[ $(grep -c "\"proj/late\".*\"state\"" "$tmp/live") == 2 ]]' "events: a task that went and came back"
+kill -9 "$pid"; wait "$pid" 2>/dev/null || true
+for _ in {1..50}; do pgrep -f "$tmp/home/.coi/audit" >/dev/null || break; sleep 0.1; done
+check '! pgrep -f "$tmp/home/.coi/audit" >/dev/null' "events: its tails end with it"
+cobi rm late --force >/dev/null
+# The committed contract files: written again on request, and always checked against the same shapes.
+[[ -z ${COBI_FIXTURES:-} ]] || { mkdir -p "$R/tests/contract"; cp "$tmp"/contract/* "$R/tests/contract/"; }
+fx=$R/tests/contract
+check 'jq -e "$LS_SHAPE" "$fx/ls.json" >/dev/null' "tests/contract/ls.json has the contract's shape"
+check 'jq -es "$EVENT_SHAPE" "$fx/events.jsonl" >/dev/null && [[ $(jq -r .kind "$fx/events.jsonl" | sort -u | tr "\n" " ") == "activity audit state " ]]' "tests/contract/events.jsonl has all three kinds in the contract's shape"
+check 'cmp -s "$tmp/contract/peek.txt" "$fx/peek.txt"' "tests/contract/peek.txt is what peek prints"
 echo PASS

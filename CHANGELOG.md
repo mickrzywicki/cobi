@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
+## Unreleased
+
+- `ls --json`: every task and the usage limits as one JSON document, for frontends.
+- `peek`: the agent's current screen as plain text, for frontends.
+- `events`: task states, the agent's tool calls (logged by a new hook) and security events as a JSON stream, for frontends.
+
 ## 0.2.0 - 2026-12-14
 
 - `ls` and `watch` show `gone` when a container came back after a reboot without its agent, instead of its last state.

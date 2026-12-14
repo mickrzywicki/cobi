@@ -1,0 +1,14 @@
+{"v":1,"ts":1797272364,"task":"proj/api","kind":"state","state":"needs_input"}
+{"v":1,"ts":1797272364,"task":"proj/docs","kind":"state","state":"senior"}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"state","state":"working"}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"activity","phase":"pre","tool":"Read","summary":"/workspace/lib/core.sh","ok":null}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"activity","phase":"post","tool":"Read","summary":"/workspace/lib/core.sh","ok":true}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"activity","phase":"pre","tool":"Bash","summary":"./test.sh","ok":null}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"activity","phase":"post","tool":"Bash","summary":"./test.sh","ok":false}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"activity","phase":"pre","tool":"Agent","summary":"reviewer","ok":null}
+{"v":1,"ts":1797272364,"task":"proj/login-fix","kind":"activity","phase":"pre","tool":"Grep","summary":"","ok":null}
+{"v":1,"ts":1767261610,"task":"proj/login-fix","kind":"audit","level":"high","title":"Large container I/O write detected","description":"Write 400 MB","suspects":["./test.sh"],"repeats":0}
+{"v":1,"ts":1767261614,"task":"proj/login-fix","kind":"audit","level":"high","title":"Large container I/O write detected","description":"Write 900 MB","suspects":["npm ci"],"repeats":0}
+{"v":1,"ts":1767261680,"task":"proj/login-fix","kind":"audit","level":"high","title":"Large container I/O write detected","description":"Write 500 MB","suspects":["./test.sh"],"repeats":1}
+{"v":1,"ts":1767261690,"task":"proj/login-fix","kind":"audit","level":"high","title":"Sigma rule matched","description":"curl piped into a shell","suspects":["./test.sh"],"repeats":0}
+{"v":1,"ts":1797272365,"task":"proj/old","kind":"state","state":"stopped"}

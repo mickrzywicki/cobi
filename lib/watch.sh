@@ -5,6 +5,7 @@
 row() { echo "$P/$1 $BRANCH $ST $BEAT $NAME $CS $(win_of "$1")"; }
 
 cmd_ls() {
+  if [[ ${1:-} == --json ]]; then ls_json; return; fi
   { echo TASK BRANCH STATE BEAT CONTAINER STATUS WINDOW; each_task row; } | column -t
 }
 
@@ -60,14 +61,27 @@ idle_kind() {
   else echo open; fi
 }
 
-declare -A SEEN=()
-watch_check() {
-  local key=$P/$1 cur=$ST
+# The state rules, from what each_task set. No side effects: watch and the frontend commands share them.
+live_state() {
+  local cur=$ST
   [[ $ST == working && $BEAT != - && ${BEAT%m} -ge $STALE_MIN ]] && cur=stale
   [[ $CS == FROZEN ]] && cur=frozen   # coi monitoring paused the container
-  if [[ $cur == idle ]] && senior_due; then   # reviewer said Ship: senior review before you are called
+  [[ $cur == idle ]] && senior_due && cur=senior   # reviewer said Ship: senior review before you are called
+  echo "$cur"
+}
+
+# What the screen shows for live state $1: no container is stopped, anything unknown is still starting.
+shown_state() {
+  if [[ $CS == - ]]; then echo stopped; return; fi
+  case $1 in working|needs_input|idle|senior|stale|frozen|exited|gone) echo "$1" ;; *) echo starting ;; esac
+}
+
+declare -A SEEN=()
+watch_check() {
+  local key=$P/$1 cur
+  cur=$(live_state)
+  if [[ $ST == idle && $cur == senior ]]; then   # due, and not running yet
     ( cd "$PROJECTS/$P" && exec "$R/bin/cobi" senior "$1" --auto ) </dev/null >/dev/null 2>&1 &
-    cur=senior
   fi
   if [[ ${SEEN[$key]:-} != "$cur" ]]; then
     local win; win=$(win_of "$1")
@@ -88,8 +102,8 @@ watch_check() {
 WATCH_ROWS=() FRAME=''
 watch_row() {
   watch_check "$1"
-  local st=${SEEN[$P/$1]} c=$C_MUTED label age=$BEAT win
-  [[ $CS != - ]] || st=stopped
+  local st c=$C_MUTED label age=$BEAT win
+  st=$(shown_state "${SEEN[$P/$1]}")
   WATCH_ROWS+=("$NAME $P/$1 $st")
   case $st in
     working)     label='● working' c=$C_ACCENT ;;

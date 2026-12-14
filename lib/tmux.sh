@@ -47,15 +47,24 @@ cmd_tmux() {
 
 # tmux bar segment: Claude usage limits (account-wide) from the freshest .task/limits.json any agent wrote.
 # Agent-controlled input: only plain numbers get through. Colors follow the tmux/tmux.conf palette.
-cmd_limits() {
-  local f best='' bt=0 ts h hr d now out c
+# Sets the caller's h, hr, d (as written, check before use) and bt (report time, 0 = no report) from the freshest
+# .task/limits.json.
+read_limits() {
+  local f best='' ts
+  bt=0
   for f in "$STATE"/tasks/*/*/clone/.task/limits.json; do
     [[ -f $f && ! -L $f ]] || continue
     ts=$(head -c 4096 "$f" | jq -r '.ts // 0' 2>/dev/null) || continue
-    [[ $ts =~ ^[0-9]{1,12}$ ]] && (( ts > bt )) && { bt=$ts; best=$f; }
+    [[ $ts =~ ^[0-9]{1,12}$ ]] && (( 10#$ts > bt )) && { bt=$((10#$ts)); best=$f; }
   done
   [[ -n $best ]] || return 0
   { read -r h; read -r hr; read -r d; } < <(head -c 4096 "$best" | jq -r '.h, .hr, .d' 2>/dev/null) || true
+}
+
+cmd_limits() {
+  local h='' hr='' d='' bt=0 now out c
+  read_limits
+  (( bt )) || return 0
   now=$(date +%s); out=''
   pct() {   # $1 label, $2 value -> colored "label N%" or nothing
     [[ $2 =~ ^[0-9]{1,3}(\.[0-9]+)?$ ]] || return 0

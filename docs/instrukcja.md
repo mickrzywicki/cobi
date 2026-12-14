@@ -182,9 +182,17 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 | `cobi watch` | wszędzie | tabela na żywo, powiadomienia; `o` otwiera okno agenta, `s` uruchamia agenta od nowa, `k` ubija kontener, `r` usuwa task, `q` wychodzi |
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel okna watch) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
+| `cobi ls --json` | wszędzie | dla frontendów: wszystkie taski i limity jako jeden dokument JSON |
+| `cobi peek <id>` | projekt | dla frontendów: bieżący ekran agenta jako zwykły tekst |
+| `cobi events [--since <unix-ts>]` | wszędzie | dla frontendów: stany tasków, wywołania narzędzi agenta i zdarzenia bezpieczeństwa, jeden obiekt JSON na linię, aż do ubicia |
 | `cobi tmux` | wszędzie | sesja agentów (poza tmux) albo brakujące okna tasków (w tmux) |
 | `coi monitor` / `coi audit` / `coi top` | wszędzie | bezpieczeństwo, zdarzenia, zasoby |
 | `coi kill <nazwa>` | wszędzie | twarde zatrzymanie kontenera |
+
+JSON z `ls --json` i `events` to kontrakt w wersji 1, przykłady są w [tests/contract/](../tests/contract/). `events` najpierw
+wysyła stan każdego tasku oraz ostatnie 20 wywołań narzędzi i najnowsze zdarzenia bezpieczeństwa (z `--since`: wszystkie od
+tego czasu). Usunięcie tasku nie daje zdarzenia: widać je w `ls --json`. Stan `senior` znaczy, że przegląd się należy albo
+trwa; uruchamia go tylko `cobi watch`.
 
 ## Gdy coś nie działa
 

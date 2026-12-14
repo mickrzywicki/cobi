@@ -8,6 +8,7 @@ R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 STATE=${COBI_STATE:-$R/state}
 PROJECTS=$(readlink -f "${COBI_PROJECTS:-$HOME/workspace}")
 STALE_MIN=20
+AUDIT_WAIT=${COBI_AUDIT_WAIT:-10}   # seconds an alert waits for its process snapshot (lib/audit.jq)
 SENIOR_ROUNDS=2   # automatic senior reviews per request of yours; the agent also fixes the notes of the last one
 SENIOR_AUTO_MAX=6   # automatic senior reviews per task in all: the agent can fake "a new request" (.task/asked)
 # Files that run on your machine or change how git/tools behave: always flagged in diff/apply.
@@ -15,7 +16,7 @@ RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|
 
 # Host code; box/ is what goes into the containers.
 # shellcheck source=/dev/null  # check the modules themselves: shellcheck bin/cobi lib/*.sh
-for m in core session review senior watch tmux audit doctor; do . "$R/lib/$m.sh"; done
+for m in core session review senior watch tmux audit api doctor; do . "$R/lib/$m.sh"; done
 
 usage() {
   cat <<'EOF'
@@ -33,12 +34,14 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi rm <id> [--force]   stop the container, delete the clone (refuses if work not applied)
   cobi senior <id>         senior review now (Opus, fresh container + clone); notes go to the agent.
                            cobi watch runs it by itself once the reviewer says Ship
+  cobi peek <id>           the agent's current screen as plain text, for frontends
 anywhere:
-  cobi ls                  all tasks: state, heartbeat, container
+  cobi ls [--json]         all tasks: state, heartbeat, container (--json: for frontends)
   cobi watch               live table + desktop notification when an agent needs you
   cobi tmux                outside tmux: open the agents tmux (watch + a window per running task)
                            inside tmux: add windows for running tasks
   cobi audit               coi security events of all tasks (bottom of the watch window)
+  cobi events [--since <unix-ts>]   stream of states, agent activity and security events, JSON lines (for frontends)
   cobi limits              Claude usage limits (5h / 7d) as a tmux status segment
   cobi doctor              check that this machine is ready, with a fix for everything that is missing
   cobi version
@@ -48,7 +51,7 @@ EOF
 
 cmd=${1:-}; [[ $# -gt 0 ]] && shift
 case $cmd in
-  new|start|attach|say|diff|try|apply|rm|senior|ls|watch|tmux|limits|audit|doctor|version) "cmd_$cmd" "$@" ;;
+  new|start|attach|say|diff|try|apply|rm|senior|ls|peek|watch|tmux|limits|audit|events|doctor|version) "cmd_$cmd" "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage 1 ;;
 esac

@@ -22,6 +22,9 @@ allowed_domains = [
   "registry.npmjs.org",
   "pypi.org",
   "files.pythonhosted.org",
+  # Go modules and their checksums (cobi's own TUI is in Go); the proxy serves module code, not arbitrary sites.
+  "proxy.golang.org",
+  "sum.golang.org",
 ]
 
 [monitoring]

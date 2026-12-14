@@ -110,7 +110,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 1. When the agent finishes, a hook sends it to the reviewer. It fixes what the reviewer finds, at most 3 rounds.
 2. After the reviewer's "Ship", `cobi watch` starts the senior, who looks at the whole branch and runs the tests. A pane
    next to the agent shows it live.
-3. The senior's notes go to the agent, at most 2 senior reviews per message of yours. Then you are called.
+3. The senior's notes go to the agent, at most 2 senior reviews per message of yours and 6 per task in all (then only `cobi senior`). Then you are called.
 
 The reviews use your Claude limits too. They are a quality step, not a security control: read the diff yourself.
 
@@ -161,7 +161,7 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 | Claude thinks forever at 0 tokens | see "Docker on the same machine" |
 | `Login expired` in a container | `/exit`, then `cobi start <id> --resume`: it gets a fresh copy of the host's login |
 | the agent cannot download something | its domain is not on the allowlist, see "Make it yours" |
-| `frozen` in the task list | coi's monitoring paused the container: `coi audit` says why, `coi kill <container>` ends it |
+| `frozen` in the task list | the container was paused (`coi freeze`, or `auto_pause_on_high = true`): `cobi audit` says why, `coi kill <container>` ends it |
 | the senior never starts | `cobi watch` (window 1 of `cobi tmux`) must be running |
 
 ## Update and develop

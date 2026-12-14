@@ -2,6 +2,14 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
+## 0.1.1 - 2026-12-14
+
+- coi's monitoring no longer freezes the container, it only alerts: installing dependencies froze agents mid-task.
+- `audit` shows what was running when an alert fired, and folds repeats.
+- `diff` and `try` also flag files that test and build tools run on their own, such as `conftest.py`.
+- At most 6 automatic senior reviews per task.
+- Fixed: a failed `new` left a task that neither `new` nor `rm` could handle.
+
 ## 0.1.0 - 2026-12-13
 
 First public version.

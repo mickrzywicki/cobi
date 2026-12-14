@@ -30,7 +30,9 @@ enabled = true
 # pause at Claude startup (155 MB, 77 MB/s); first python/git use hit 257 MB at 128 MB/s.
 file_read_threshold_mb = 500
 file_read_rate_mb_per_sec = 200
-auto_pause_on_high = true
+# Alert, don't pause: one `uv sync` writes 434 MB at 214 MB/s and froze the agent mid-task. Isolation comes from
+# the network allowlist and the missing keys; `cobi audit` shows each alert with the commands that ran.
+auto_pause_on_high = false
 
 [git]
 protected_branches = ["main", "master"]

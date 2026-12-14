@@ -22,7 +22,7 @@ Przy pierwszym uruchomieniu skrypt pobiera wtyczki tmux-sensible i tmux-yank do 
   - `k`: ubicie kontenera wybranego tasku (pyta o numer i o potwierdzenie). Klon zostaje, więc `cobi start <id>` uruchomi go od nowa.
   - `r`: usunięcie tasku razem z kontenerem i klonem, jak `cobi rm`. Jeśli agent ma nieprzejęte commity, `rm` odmówi, a `watch` osobno zapyta, czy je porzucić (`--force`).
   - `q`: wyjście z `watch`.
-- Pod tabelą w oknie 1 jest **log audytu wszystkich tasków** (`cobi audit`): zdarzenia bezpieczeństwa coi, jedna linia na zdarzenie, `czas  projekt/task  poziom  opis`. Nowe taski dołączają same.
+- Pod tabelą w oknie 1 jest **log audytu wszystkich tasków** (`cobi audit`): zdarzenia bezpieczeństwa coi, jedna linia na zdarzenie, `czas  projekt/task  poziom  opis`. Przy ostrzeżeniach i alarmach pod spodem są liczby od coi (np. ile MB zapisu) i procesy agenta działające w tej chwili, także w tle (`↳ running: uv sync --frozen`): podejrzani, bo coi nie mówi, który to był. Ten sam alarm z tymi samymi podejrzanymi pokazuje się najwyżej raz na minutę, z liczbą pominiętych powtórzeń; nowi podejrzani od razu. coi tylko alarmuje, nie zamraża kontenera. Nowe taski dołączają same.
 - Kolejne okna to taski: każdy działający task ma okno `projekt/id` z samym agentem. Gdy kontener zniknie (np. `k` w watch), okno zamyka się samo.
 - Nowy task uruchamiasz w oknie z powłoką (`Ctrl-b c`, potem `cd` do projektu i `cobi new <id>`). Task otwiera swoje okno w tej samej sesji.
 
@@ -95,7 +95,7 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
 - **Senior Dev** (`cobi senior <id>`, automatycznie z `watch`): host robi świeży klon gałęzi agenta z Twojego repo (bez uruchamiania gita w klonie agenta) i odpala w nowym kontenerze jeden przebieg `claude -p` (Opus 5.5, high) z `lib/senior-prompt.md`. Senior najpierw wchodzi w tryb `/ponytail:ponytail` (leniwy senior dev, poziom full), potem patrzy na **całą gałąź** od `main`: ponytail-review plus ocena całości (czy pasuje do repo, czy czegoś brakuje, czy testy przechodzą z czystego checkoutu). Agent nie może go ani pominąć, ani ustawić, bo uruchamia go host.
   - `watch` odpala go, gdy agent jest `idle`, a reviewer powiedział „Ship” na commicie, którego senior jeszcze nie widział. W tym czasie stan tasku to `senior`, a na pasku tmux widać `◆ senior`.
   - Na czas review obok agenta otwiera się panel z podglądem pracy seniora, a 30 sekund po werdykcie sam się zamyka (albo od razu po kliknięciu w niego lub klawiszu). Służy tylko do patrzenia. Pełny raport: `senior.md`, zapis kroków: `senior.jsonl` w katalogu tasku.
-  - Uwagi seniora (`SENIOR VERDICT: CHANGES`) zawsze trafiają do agenta, bez wołania Ciebie. Na jedno Twoje polecenie przypadają najwyżej 2 przeglądy seniora. Uwagi z drugiego agent też poprawia i rozlicza w podsumowaniu, ale senior już tego nie sprawdza. Twoja nowa wiadomość do agenta zaczyna liczenie od nowa.
+  - Uwagi seniora (`SENIOR VERDICT: CHANGES`) zawsze trafiają do agenta, bez wołania Ciebie. Na jedno Twoje polecenie przypadają najwyżej 2 przeglądy seniora. Uwagi z drugiego agent też poprawia i rozlicza w podsumowaniu, ale senior już tego nie sprawdza. Twoja nowa wiadomość do agenta zaczyna liczenie od nowa. Łącznie automatycznych przeglądów jest najwyżej 6 na task, bo agent mógłby podrobić „nową wiadomość” i palić Twoje limity; potem tylko ręcznie: `cobi senior <id>`.
   - Dostajesz **jedno powiadomienie na końcu**: „is ready” (następny krok: `cobi diff`, `cobi try`) albo „needs your decision” (agent zostawił otwarte uwagi i wyjaśnia je w ostatniej wiadomości; odpowiadasz mu tam).
   - Ręczne `cobi senior <id>` zawsze uruchamia przegląd i zawsze odsyła uwagi (licznik rund liczy od nowa).
 - Gdy rusza senior, nie dostajesz zwykłego „done”. Bez „Ship” od reviewera dostajesz zwykłe „done”.
@@ -118,7 +118,7 @@ cobi try login-fix                 # bez komendy: klikasz i uruchamiasz, co chce
 - Gdy komenda się nie powiedzie, cobi pyta, czy wysłać agentowi koniec wyniku (150 linii). Sprawdź, czy nie ma tam sekretów.
 - Gdy agent poprawi, powtarzasz tę samą komendę: `try` bierze jego najnowszy commit.
 - Problem zauważony ręcznie opisujesz przez `cobi say login-fix "..."`.
-- **Kod agenta działa wtedy na Twoim komputerze, poza kontenerem.** Najpierw przejrzyj `cobi diff`. Przy zmianach w ryzykownych plikach (skrypty, Makefile) `try` pyta przed uruchomieniem komendy.
+- **Kod agenta działa wtedy na Twoim komputerze, poza kontenerem.** Najpierw przejrzyj `cobi diff`. Przy zmianach w ryzykownych plikach (skrypty, Makefile, pliki uruchamiane same przez narzędzia, np. `conftest.py`, `setup.py`, `pyproject.toml`) `try` pyta przed uruchomieniem komendy.
 
 ## Poprawki (review → agent → apply)
 
@@ -191,7 +191,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 | Claude w kontenerze pisze `Login expired · Please run /login` | coi kopiuje logowanie z hosta tylko przy starcie kontenera, a token na hoście się odświeżył. Wyjdź z Claude (`/exit`), potem `cobi start <id>`: nowy kontener dostanie świeżą kopię. Nie loguj się w kontenerze. |
 | Claude „myśli” bez końca, 0 tokenów, a na hoście internet działa (raz po restarcie komputera tak, raz nie) | Docker ustawił w firewallu `FORWARD policy drop` i odciął kontenery Incusa. Patrz [Docker i Incus na jednym komputerze](#docker-i-incus-na-jednym-komputerze). |
 | Ustawienia Claude z hosta (advisor, hooki, wtyczki, MCP, `CLAUDE.md`) nie działają w kontenerze | Tak ma być. cobi ma własną konfigurację, patrz [Konfiguracja Claude tylko dla cobi](#konfiguracja-claude-tylko-dla-cobi). |
-| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Monitoring coi zamroził kontener. Przyczynę pokaże `coi audit`. Jeśli to fałszywy alarm: `coi kill <nazwa>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
+| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Ktoś zamroził kontener (`coi freeze`, albo `auto_pause_on_high = true` w `coi/config.toml`). Przyczynę pokaże `cobi audit`. Jeśli to fałszywy alarm: `coi kill <nazwa>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
 | Agent nie może pobrać pakietu albo strony | Domeny nie ma na allowliście. Sprawdź w `coi audit`, potem dopisz ją do `allowed_domains` w `coi/config.toml` (subdomeny wpisuje się osobno). |
 | Okno agenta zniknęło | Claude się zakończył. Uruchom go ponownie: `cobi start <id>`. |
 | `cobi rm` odmawia | Agent ma commity, których nie przejąłeś: `cobi diff <id>`. Porzucenie ich: `--force`. |

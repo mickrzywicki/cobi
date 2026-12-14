@@ -9,8 +9,9 @@ STATE=${COBI_STATE:-$R/state}
 PROJECTS=$(readlink -f "${COBI_PROJECTS:-$HOME/workspace}")
 STALE_MIN=20
 SENIOR_ROUNDS=2   # automatic senior reviews per request of yours; the agent also fixes the notes of the last one
+SENIOR_AUTO_MAX=6   # automatic senior reviews per task in all: the agent can fake "a new request" (.task/asked)
 # Files that run on your machine or change how git/tools behave: always flagged in diff/apply.
-RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|Makefile$|justfile$|package\.json$|\.npmrc$|\.envrc$|\.pre-commit-config\.yaml$|\.gitattributes$|\.gitmodules$|Dockerfile|docker-compose|compose\.ya?ml$)|\.sh$'
+RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|Makefile$|justfile$|package\.json$|\.npmrc$|\.envrc$|\.pre-commit-config\.yaml$|\.gitattributes$|\.gitmodules$|Dockerfile|docker-compose|compose\.ya?ml$|conftest\.py$|setup\.py$|pyproject\.toml$|Gemfile$|Rakefile$|build\.rs$|\.cargo/|\.codex/)|\.sh$'
 
 die() { printf 'cobi: %s\n' "$*" >&2; exit 1; }
 
@@ -112,6 +113,7 @@ cmd_new() {
   base=$(git -C "$TOP" rev-parse --verify -q "refs/remotes/origin/$MAIN^{commit}") || die "no origin/$MAIN"
 
   mkdir -p "$T"
+  trap '[[ -f $T/meta ]] || rm -rf -- "$T"' EXIT   # a failed setup must not leave a task that new and rm both refuse
   # Fresh repo + fetch: own object store (no hardlinks to yours), only main, no remotes to push to.
   git init -q -b "$branch" "$D"
   git -C "$D" fetch -q --no-tags "$TOP" "$base:refs/heads/$MAIN"
@@ -310,6 +312,7 @@ cmd_apply() {
 senior_due() {
   local sha='' ship='' last='' rounds=0
   [[ ! -d $T/senior.lock ]] && read_verdict || return 1
+  (( $(cat "$T/senior-auto" 2>/dev/null || echo 0) < SENIOR_AUTO_MAX )) || return 1
   senior_count
   [[ $ship == true && $sha != "$last" ]] && (( rounds < SENIOR_ROUNDS ))
 }
@@ -346,6 +349,7 @@ cmd_senior() {
   tip=$(git -C "$TOP" rev-parse "$REF/agent")
   if [[ -n $auto ]]; then
     [[ $(head -c 4096 "$D/.task/verdict.json" | jq -r .sha 2>/dev/null) == "$tip" ]] || return 0
+    echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
   fi
   base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
   # Fresh repo from your repo's copy of the agent's commits (fsck'd by fetch_agent): no agent config, no remotes.
@@ -733,10 +737,34 @@ cmd_audit() {
       pid='' cur="${files[*]}"
       if (( ${#files[@]} )); then
         # One tail per file: the events do not name their container. Their times mix UTC and local.
+        # coi's alerts give only numbers; the process snapshot it logs every 2 s says what was running then.
         ( for i in "${!files[@]}"; do
-            tail -n 3 -F "${files[i]}" 2>/dev/null | jq -r --unbuffered --arg l "${labels[i]}" 'select(.title and .action != "deduplicated")
-              | (.timestamp | if endswith("Z") then (.[:19] + "Z" | fromdate | strflocaltime("%H:%M:%S")) else .[11:19] end)
-                + "  \($l)  \(.level)  \(.title)"' &
+            tail -n 20 -F "${files[i]}" 2>/dev/null | jq -rn --unbuffered --arg l "${labels[i]}" '
+              # Innermost processes of the agent user, also ones started in the background: coi does not say
+              # which one did it, so these are the suspects, not the culprit.
+              def ran($ps): ([$ps[] | select(.name == "claude") | .user][0]) as $u
+                | [$ps[] | select(.user == $u) | select(.pid as $p | [$ps[] | .ppid == $p] | any | not)
+                  | .command | select(test("^(tmux |claude )") | not) | .[:150]] | unique;
+              # Without auto-pause coi repeats an alert every 2 s while it lasts: one line per 60 s for the same
+              # alert with the same suspects; new suspects show at once.
+              # shortcut: seconds of the day, so a burst across midnight prints twice.
+              foreach inputs as $e ({ps: [], last: {}, skipped: {}};
+                .out = null | .ps = ($e.processes.processes // .ps)
+                | if ($e.title and $e.action != "deduplicated") then
+                    ($e.timestamp | if endswith("Z") then (.[:19] + "Z" | fromdate | strflocaltime("%H:%M:%S")) else .[11:19] end) as $t
+                    | ($t | split(":") | map(tonumber) | .[0] * 3600 + .[1] * 60 + .[2]) as $s
+                    | ran(.ps) as $r | ($e.title + "|" + ($r | join("|"))) as $k
+                    | if $s - (.last[$k] // -999) < 60 then .skipped[$k] += 1
+                      else .last[$k] = $s | .skipped[$k] as $n | .skipped[$k] = 0
+                        | .out = "\($t)  \($l)  \($e.level)  \($e.title)"
+                          + (if ($n // 0) > 0 then "  (+\($n) more since the last one)" else "" end)
+                          + if $e.level == "info" then "" else
+                              "\n            \($e.description // "")"
+                              + ([$r[] | "\n            ↳ running: " + .] | if length > 0 then add else "\n            ↳ (no agent process running)" end)
+                            end
+                      end
+                  else . end;
+                .out // empty)' &
           done; wait ) &
         pid=$!
       fi

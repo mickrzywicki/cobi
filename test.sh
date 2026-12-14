@@ -37,6 +37,12 @@ key="$(git -C "$C" rev-parse HEAD) $(git -C "$C" status --porcelain -uno | sha25
 check '[[ $(cat "$C/.task/reviewed") == "$key" ]]' "untouched clone counts as reviewed (same key as lib/review-gate)"
 refused cobi new t1
 
+# A setup that fails half way (a shallow project: its base commit has no parents here) leaves no half task behind.
+git init -q "$tmp/o2"; git -C "$tmp/o2" commit -q --allow-empty -m one; git -C "$tmp/o2" commit -q --allow-empty -m two
+git clone -q --depth 1 "file://$tmp/o2" "$COBI_PROJECTS/shallow" 2>/dev/null
+(cd "$COBI_PROJECTS/shallow" && refused "$R/bin/cobi" new s1)
+check '[[ ! -e $COBI_STATE/tasks/shallow/s1 ]]' "a failed new leaves nothing that blocks a retry"
+
 echo b >> "$C/f"; git -C "$C" commit -qam one          # agent commit
 refused cobi rm t1
 refused cobi apply t1                                    # on main
@@ -71,9 +77,11 @@ git switch -q feature; git branch -qD trap
 check '[[ ! -e t && -z $(git status --porcelain) && $(git rev-parse refs/task/proj/t1/applied) == "$before" ]]' "try accepts nothing"
 echo dirty > f; refused cobi try t1; git checkout -q f
 
-echo 'all:' > "$C/Makefile"; ln -s /etc/passwd "$C/link"; git -C "$C" add -A; git -C "$C" commit -qm risky
+echo 'all:' > "$C/Makefile"; ln -s /etc/passwd "$C/link"; mkdir -p "$C/tests"; echo 'import os' > "$C/tests/conftest.py"
+git -C "$C" add -A; git -C "$C" commit -qm risky
 out=$(cobi diff t1)
-check '[[ $out == *"review carefully"* && $out == *Makefile* && $out == *120000* ]]' "diff flags risky file and symlink"
+warn=$(sed -n '/review carefully/,/^$/p' <<< "$out")
+check '[[ $warn == *Makefile* && $warn == *120000* && $warn == *tests/conftest.py* ]]' "diff flags risky files (also ones test runners run by themselves) and symlink"
 refused cobi try t1 touch ran </dev/null                 # risky files: asks first
 check '[[ ! -e ran ]]' "try does not run the command without a yes"
 echo dirty > f
@@ -142,8 +150,10 @@ check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* ]]' "a new mess
 rm "$C/.task/asked"; echo "x 1" > "$T1/senior"
 PATH=$tmp/bin:$PATH FAKE_VERDICT="SENIOR VERDICT: CHANGES" refused cobi senior t1 --auto   # no agent here to send the notes to
 check '[[ $(cat "$T1/senior") == "$tip 2" ]]' "last round is counted, its notes are sent too"
-echo "x 1" > "$T1/senior"
-check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* && $(cat "$T1/senior") == "$tip 0" ]]' "auto senior runs when due"
+echo "x 1" > "$T1/senior"; auto=$(cat "$T1/senior-auto"); echo 6 > "$T1/senior-auto"
+check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior stops after SENIOR_AUTO_MAX runs, whatever the agent writes"
+echo "$auto" > "$T1/senior-auto"
+check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* && $(cat "$T1/senior") == "$tip 0" && $(cat "$T1/senior-auto") == $((auto + 1)) ]]' "auto senior runs when due, and is counted"
 printf '{"sha":"$(id)","ship":true}' > "$C/.task/verdict.json"
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior ignores a malformed verdict"
 cobi apply t1 >/dev/null; git commit -qm mine7
@@ -153,6 +163,12 @@ mkdir -p "$tmp/home/.coi/audit"
 echo '{"timestamp":"2026-01-01T10:00:00.1Z","level":"warning","title":"Root session opened"}' > "$tmp/home/.coi/audit/$name.jsonl"
 out=$(HOME=$tmp/home TZ=UTC-2 timeout 2 "$R/bin/cobi" audit 2>&1 || true)
 check '[[ $out == *"12:00:00  proj/t1  warning  Root session opened"* ]]' "audit labels events with the task, in local time"
+ps='{"pid":5,"ppid":1,"user":"9","name":"claude","command":"claude --model x"}'
+snap() { printf '{"timestamp":"2026-01-01T10:00:%s.1Z","processes":{"processes":[%s,{"pid":1,"ppid":0,"user":"0","name":"init","command":"/sbin/init"},{"pid":6,"ppid":5,"user":"9","name":"uv","command":"%s"}]}}\n' "$1" "$ps" "$2"; }
+alert() { printf '{"timestamp":"2026-01-01T10:00:%s.2Z","level":"high","title":"Large container I/O write detected","description":"Write %s MB"}\n' "$1" "$2"; }
+{ snap 10 "uv sync"; alert 10 400; snap 12 "uv sync"; alert 12 450; snap 14 "npm ci"; alert 14 900; } > "$tmp/home/.coi/audit/$name.jsonl"
+out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 || true)
+check '[[ $out == *"Write 400 MB"*"running: uv sync"*"Write 900 MB"*"running: npm ci"* && $out != *"Write 450"* && $out != *init* ]]' "audit names the suspects, folds a repeat, shows new suspects at once"
 
 cobi rm t1 >/dev/null
 check '[[ ! -e $COBI_STATE/tasks/proj/t1 && -z $(git for-each-ref refs/task) ]]' "rm deletes clone and refs"

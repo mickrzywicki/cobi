@@ -2,6 +2,8 @@
 # Sourced by claude-auto and senior-claude: strip the copied host state from ~/.claude.json (project list, MCP
 # servers) and pre-accept the trust prompt for the workspace. The login stays.
 umask 077
+# The host's Go, if cobi mounted it; local: never download another toolchain.
+if [ -x /opt/go/bin/go ]; then export PATH="/opt/go/bin:$PATH" GOTOOLCHAIN=local; fi
 f=$HOME/.claude.json
 [ -s "$f" ] || echo '{}' > "$f"
 jq --arg d "$PWD" 'del(.mcpServers, .githubRepoPaths) | .projects = {($d): {hasTrustDialogAccepted: true}}' \

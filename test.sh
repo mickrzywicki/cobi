@@ -197,6 +197,11 @@ refused cobi rm t2 --force                               # senior review running
 echo 999999999 > "$COBI_STATE/tasks/proj/t2/senior.lock/pid"   # its process is gone: no longer in the way
 cobi rm t2 --force >/dev/null
 check '[[ ! -e $COBI_STATE/tasks/proj/t2 ]]' "rm --force drops unapplied work"
+mkdir -p "$tmp/go/bin"; printf '#!/bin/sh\n' > "$tmp/go/bin/go"; chmod +x "$tmp/go/bin/go"
+COBI_GOROOT=$tmp/go STATE=$COBI_STATE R=$R bash -c '. "$R/lib/core.sh"; coi_env'
+check '[[ $(grep -A2 "host = \"$tmp/go\"" "$COBI_STATE/coi.toml") == *"/opt/go"*"readonly = true"* ]]' "the host's Go is mounted read-only"
+COBI_GOROOT=$tmp/nogo STATE=$COBI_STATE R=$R bash -c '. "$R/lib/core.sh"; coi_env'
+check '! grep -q /opt/go "$COBI_STATE/coi.toml"' "no Go on the host, no mount"
 # A fake sudo: the real one would open a root session (an alert in coi's audit when this runs inside an agent).
 mkdir -p "$tmp/nosudo"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nosudo/sudo"; chmod +x "$tmp/nosudo/sudo"
 check '[[ $(HOME=$tmp PATH=$tmp/nosudo:$PATH cobi doctor) == *"log in"*"sudo rule"*"not ready"* ]]' "doctor says what is missing and how to fix it"

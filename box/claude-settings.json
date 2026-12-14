@@ -21,12 +21,36 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/task/activity-hook pre"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "/opt/task/status-hook working"
+          },
+          {
+            "type": "command",
+            "command": "/opt/task/activity-hook post"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/task/activity-hook post"
           }
         ]
       }

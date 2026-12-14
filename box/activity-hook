@@ -1,0 +1,25 @@
+#!/bin/sh
+# Claude Code hook (inside the container): one line per tool call in .task/activity.jsonl, for `cobi events`.
+#   activity-hook pre    PreToolUse
+#   activity-hook post   PostToolUse, and PostToolUseFailure (a failed call fires only that one)
+# It must never fail or delay the tool call: errors are swallowed, it prints nothing and exits 0.
+dir=${COBI_TASK_DIR:-/workspace/.task}   # set by test.sh
+f=$dir/activity.jsonl
+{
+  mkdir -p "$dir"
+  line=$(jq -c --arg phase "$1" '
+    (.tool_input // {}) as $in | (.tool_name // "") as $tool
+    | {ts: (now | floor), phase: $phase, tool: $tool,
+       summary: ((if $tool == "Read" or $tool == "Edit" or $tool == "Write" then $in.file_path // "" | .[:500]
+                  elif $tool == "Bash" then $in.command // "" | .[:200]
+                  elif $tool == "Task" or $tool == "Agent" then $in.subagent_type // "" | .[:100]
+                  else "" end) | tostring),
+       ok: (if $phase == "post" then .hook_event_name != "PostToolUseFailure" else null end)}')
+  # Parallel tool calls run this at the same time: one writer while appending and trimming.
+  [ -n "$line" ] && {
+    flock -w 2 9
+    printf '%s\n' "$line" >> "$f"
+    [ "$(wc -l < "$f")" -le 3000 ] || { tail -n 2000 "$f" > "$f.tmp" && mv -f "$f.tmp" "$f"; }
+  } 9> "$f.lock"
+} > /dev/null 2>&1
+exit 0

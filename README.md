@@ -97,7 +97,15 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi rm <id> [--force]` | remove the task; refuses while there is work you have not applied |
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, live list with notifications, the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (both are part of `cobi tmux`) |
+| `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
+| `cobi peek <id>` | for frontends: the agent's current screen as plain text |
+| `cobi events [--since <unix-ts>]` | for frontends: task states, the agent's tool calls and security events, one JSON object a line, until killed |
 | `cobi doctor`, `cobi version` | check this machine, show the version |
+
+The JSON is a contract, version 1, with examples in [tests/contract/](tests/contract/). `events` first sends every
+task's state, and the last 20 tool calls and the latest security events of each (with `--since`: all of them from that
+time). It sends nothing when a task is removed: `ls --json` shows that. The state `senior` means a review is due or
+running; only `cobi watch` starts it.
 
 ## How the review works
 
@@ -168,13 +176,13 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 
 ```bash
 git pull && cobi doctor
-./test.sh               # offline, needs no coi
-shellcheck bin/cobi lib/*.sh box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline
+./test.sh               # offline, needs no coi; COBI_FIXTURES=1 ./test.sh rewrites tests/contract/
+shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline
 ```
 
 Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`
 new/start/attach/say/rm, `review.sh` diff/try/apply, `senior.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
-`doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
+`api.sh` the frontend commands, `doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
 what the agents run and read.
 
 cobi was developed with coi 0.19.0, Incus 7.7 and Claude Code 2.1.345. Changes are listed in [CHANGELOG.md](CHANGELOG.md);

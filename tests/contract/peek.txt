@@ -1,0 +1,4 @@
+  ● Bash(./test.sh)
+    ⎿  ok - 41 checks
+
+✻ Running tests… (12s)

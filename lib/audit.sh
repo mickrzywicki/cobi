@@ -22,7 +22,7 @@ cmd_audit() {
         # One tail per file: the events do not name their container. Their times mix UTC and local.
         # coi's alerts give only numbers; the process snapshot it logs every 2 s says what was running then.
         ( for i in "${!files[@]}"; do
-            tail -n 20 -F "${files[i]}" 2>/dev/null | jq -rn --unbuffered --arg l "${labels[i]}" -f "$R/lib/audit.jq" &
+            tail -n 20 -F "${files[i]}" 2>/dev/null | perl "$R/lib/tick.pl" "$AUDIT_WAIT" | jq -rn --unbuffered --arg l "${labels[i]}" -f "$R/lib/audit.jq" &
           done; wait ) &
         pid=$!
       fi

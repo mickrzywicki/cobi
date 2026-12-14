@@ -59,7 +59,8 @@ read_status() {
   s=$(head -c 4096 "$f" | jq -r '.state // empty' 2>/dev/null) || s=
   ts=$(head -c 4096 "$f" | jq -r '.ts // empty' 2>/dev/null) || ts=
   case $s in working|needs_input|idle|exited) ST=$s ;; *) ST='?' ;; esac
-  [[ $ts =~ ^[0-9]{1,12}$ ]] && TS=$ts BEAT=$(( ($(date +%s) - ts) / 60 ))m
+  # 10#: a leading zero would read as octal, and "08" ends the whole command.
+  [[ $ts =~ ^[0-9]{1,12}$ ]] && TS=$((10#$ts)) BEAT=$(( ($(date +%s) - 10#$ts) / 60 ))m
   return 0
 }
 

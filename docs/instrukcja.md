@@ -179,15 +179,18 @@ Możesz po `apply` sam poprawić kod i zacommitować. Kolejne `apply` przenosi t
 
 ### Konflikt przy `apply`
 
-Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zostawia znaczniki konfliktu (`<<<<<<<`) i **nie** uznaje zmian za przejęte.
+Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopii indeksu (to samo `git apply --3way`, które zrobiłby naprawdę). Przy konflikcie **nic nie zmienia**: ani plików, ani indeksu, ani zakładki „przejęte”. Wypisuje pliki i dwie drogi:
 
-- Rezygnacja: `git reset --hard`. Wracasz do stanu sprzed `apply`, które wymaga czystego drzewa, więc nic swojego nie tracisz.
-- Rozwiązanie: popraw pliki, `git add`, potem `cobi apply <id> --resolved`. To odmówi, dopóki zostały nierozwiązane pliki.
+- `cobi apply <id> --agent`: Twoja bieżąca gałąź (same commity, bez niezacommitowanych zmian) idzie do agenta jako paczka `cobi-branch.bundle`, tak samo jak przy `sync`. Agent scala ją ze swoją pracą i rozwiązuje konflikty. Gdy skończy, `cobi apply <id>` przechodzi czysto. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz.
+- `cobi apply <id> --here`: dawne zachowanie. Znaczniki konfliktu (`<<<<<<<`) trafiają do Twoich plików i zmiany **nie** są uznane za przejęte. Rezygnacja: `git reset --hard` (wracasz do stanu sprzed `apply`, które wymaga czystego drzewa, więc nic swojego nie tracisz). Rozwiązanie: popraw pliki, `git add`, potem `cobi apply <id> --resolved`.
+
+`--resolved` odmawia, dopóki w plikach (także dodanych przez `git add`) zostały nierozwiązane ścieżki albo same znaczniki konfliktu, i wymienia pliki. `git add` kasuje stan „unmerged”, więc znaczniki sprawdzane są w treści. Cobi nie instaluje w Twoim repo żadnego hooka.
 - `cobi rm` odmówi, dopóki taki konflikt nie zostanie rozwiązany (albo dasz `--force`).
 
 ### Gdy `main` się przesunie
 
 - Aktualizujesz **swoją** gałąź feature sam (`git rebase origin/main` albo merge). Agent dalej pracuje na starej bazie, a kolejne `apply` scalą się na Twojej gałęzi.
+- Agent może scalić `main` sam: `cobi sync <id>`. Jeśli Twoja gałąź ma już ten `origin/main` (zrobiłeś merge albo rebase na niego), `apply` bierze od agenta tylko jego pracę, a nie zmiany z `main` drugi raz, więc nie ma fałszywych konfliktów. Gdy Twoja gałąź go nie ma, zmiany z `main` przychodzą razem z pracą, jak przy merge.
 - Jeśli agent naprawdę potrzebuje nowego kodu z `main`: przejmij wszystko (`apply`), `cobi rm`, potem `cobi new` od świeżego `main`. Kontenery są tanie.
 - Host celowo nigdy nie wpycha niczego do klonu agenta: `git push` do klonu uruchomiłby na hoście jego (zatrutą) konfigurację.
 
@@ -207,12 +210,14 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 | `cobi attach <id>` | projekt | wejście do tmux agenta w kontenerze |
 | `cobi say <id> "tekst"` | projekt | wpisanie tekstu agentowi |
 | `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
-| `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
+| `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). `apply` wie, co mu przekazano, i nie podaje tego z powrotem jako pracy agenta. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
 | `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
 | `cobi diff <id>` | projekt | nieprzejęte commity i ryzykowne pliki |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
-| `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way) |
-| `cobi apply <id> --resolved` | projekt | po rozwiązaniu konfliktu: uznanie zmian za przejęte |
+| `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
+| `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto |
+| `cobi apply <id> --here` | projekt | znaczniki konfliktu trafiają do Twoich plików, rozwiązujesz je sam |
+| `cobi apply <id> --resolved` | projekt | po `--here` i poprawkach: uznanie zmian za przejęte; odmawia, dopóki w plikach zostały znaczniki konfliktu |
 | `cobi senior <id>` | projekt | przegląd seniora teraz (świeży kontener i klon); uwagi idą do agenta |
 | `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
 | `cobi ls` | wszędzie | tabela tasków |

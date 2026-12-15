@@ -98,27 +98,39 @@ cmd_say() {
   tell_agent "$msg"
 }
 
-# Hands the agent the newest main, the way cmd_new takes it: origin's, which is what is merged, not your local branch.
+# Hands the agent a commit of yours: a git bundle of $2 in its clone, as $3, and a message $5 telling it what to do.
+# $1 is shown to you ("origin/main"), $4 is the command to run again when no agent is running.
 # The clone is the agent's: its .git/config and hooks are its own, so the host runs no git there. The only write is one
 # file in the clone's root (never a subfolder: .task could be a symlink). It is made outside first, because git bundle
 # create follows a symlink at its target and would write through a link the agent planted; mv -T renames over the
 # name: a link or a file there is replaced, a directory makes it fail.
+# The commit is written down in $REF/synced (the last one) and $REF/handed/ (all of them): it is not the agent's work,
+# and apply must not take it for that (see apply_base and the check in cmd_apply).
+hand_to_agent() {
+  local what=$1 ref=$2 file=$3 again=$4 sha
+  [[ -d $D && ! -L $D ]] || die "no clone for $P/${T##*/}"
+  [[ $(stat -c %d "$T") == "$(stat -c %d "$D")" ]] || die "the clone is on another file system than $T"   # rename must not copy
+  sha=$(git -C "$TOP" rev-parse --verify -q "$ref^{commit}") || die "no $ref"
+  git -C "$TOP" bundle create -q "$T/$file" "$ref" || die "cannot write the bundle"
+  mv -fT -- "$T/$file" "$D/$file" || { rm -f -- "$T/$file"; die "cannot write $D/$file"; }
+  git -C "$TOP" update-ref "$REF/synced" "$sha"
+  git -C "$TOP" update-ref "$REF/handed/$sha" "$sha"
+  echo "$what (${sha:0:9}) is in the clone as $file"
+  agent_running || die "the agent is not running: cobi start ${T##*/} --resume, then $again again"
+  tell_agent "$5"
+  echo "told the agent to merge it"
+}
+
+# Hands the agent the newest main, the way cmd_new takes it: origin's, which is what is merged, not your local branch.
 cmd_sync() {
   [[ $# -eq 1 ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
   local ref=refs/remotes/origin/$MAIN
-  [[ -d $D && ! -L $D ]] || die "no clone for $P/$1"
   git -C "$TOP" fetch -q origin || die "cannot fetch origin"
   git -C "$TOP" rev-parse --verify -q "$ref^{commit}" >/dev/null || die "no origin/$MAIN"
-  [[ $(stat -c %d "$T") == "$(stat -c %d "$D")" ]] || die "the clone is on another file system than $T"   # rename must not copy
-  git -C "$TOP" bundle create -q "$T/cobi-main.bundle" "$ref" || die "cannot write the bundle"
-  mv -fT -- "$T/cobi-main.bundle" "$D/cobi-main.bundle" || { rm -f -- "$T/cobi-main.bundle"; die "cannot write $D/cobi-main.bundle"; }
-  echo "origin/$MAIN ($(git -C "$TOP" rev-parse --short "$ref")) is in the clone as cobi-main.bundle"
-  agent_running || die "the agent is not running: cobi start ${T##*/} --resume, then cobi sync ${T##*/} again"
   # Another ref than main: coi does not let the agent move its main branch.
-  tell_agent "Merge the newest $MAIN: the host put it into /workspace/cobi-main.bundle. Run: git fetch /workspace/cobi-main.bundle +$ref:refs/remotes/host/$MAIN && git merge host/$MAIN
+  hand_to_agent "origin/$MAIN" "$ref" cobi-main.bundle "cobi sync $1" "Merge the newest $MAIN: the host put it into /workspace/cobi-main.bundle. Run: git fetch /workspace/cobi-main.bundle +$ref:refs/remotes/host/$MAIN && git merge host/$MAIN
 Resolve the conflicts, delete the bundle (rm /workspace/cobi-main.bundle: it must not be committed), and run the tests."
-  echo "told the agent to merge it"
 }
 
 # What k in cobi watch does: kill the container at once. The clone stays; cobi start <id> brings the agent back.
@@ -156,5 +168,6 @@ cmd_rm() {
   git -C "$TOP" update-ref -d "$REF/agent" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/applied" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
+  git -C "$TOP" for-each-ref --format='delete %(refname)' "$REF/synced" "$REF/handed" | git -C "$TOP" update-ref --stdin
   echo "removed $P/$1 (uncommitted work in the clone, if any, is gone)"
 }

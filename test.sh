@@ -467,4 +467,87 @@ fx=$R/tests/contract
 check 'jq -e "$LS_SHAPE" "$fx/ls.json" >/dev/null' "tests/contract/ls.json has the contract's shape"
 check 'jq -es "$EVENT_SHAPE" "$fx/events.jsonl" >/dev/null && [[ $(jq -r .kind "$fx/events.jsonl" | sort -u | tr "\n" " ") == "activity audit state " ]]' "tests/contract/events.jsonl has all three kinds in the contract's shape"
 check 'cmp -s "$tmp/contract/peek.txt" "$fx/peek.txt"' "tests/contract/peek.txt is what peek prints"
+# `cobi tmux` and window 1: a copy of cobi (it writes bin/cobi-tui), a fake go (writes the -o file, or fails) and a
+# fake tmux that logs every call.
+r=$tmp/r; mkdir -p "$r/bin" "$r/cmd/cobi-tui" "$tmp/ft" "$tmp/goroot/bin"
+cp "$R/bin/cobi" "$r/bin/"; cp -r "$R/lib" "$R/tmux" "$R/coi" "$R/go.mod" "$R/go.sum" "$r/"; cp "$R"/cmd/cobi-tui/*.go "$r/cmd/cobi-tui/"
+touch -d '2 hours ago' "$r/go.mod" "$r/go.sum" "$r"/cmd/cobi-tui/*.go
+mkdir -p "$COBI_STATE/tmux/tmux-sensible" "$COBI_STATE/tmux/tmux-yank"   # plugins "already fetched"
+cat > "$tmp/goroot/bin/go" <<'EOF2'
+#!/bin/sh
+echo "go GOTOOLCHAIN=$GOTOOLCHAIN $*" >> "$FAKELOG"
+if [ -n "$FAKE_GO_FAIL" ]; then echo "# cobi/cmd/cobi-tui"; echo "main.go:1:1: boom"; exit 1; fi
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+printf '#!/bin/sh\necho "tui COBI_BIN=$COBI_BIN" >> "$FAKELOG"\ni=0; until grep -q display-message "$FAKELOG" || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done\n' > "$out"; chmod +x "$out"
+EOF2
+cat > "$tmp/ft/tmux" <<'EOF2'
+#!/bin/sh
+echo "tmux $*" >> "$FAKELOG"
+case "$*" in
+  *has-session*) exit "${FT_HAS:-1}" ;;
+  *list-windows*) [ -z "$FT_WINDOWS" ] || printf '%s\n' "$FT_WINDOWS" ;;
+  *display-message*) exit "${FT_PANE:-1}" ;;   # is the pane still there
+  *display*) echo "$tmp/sock" ;;
+esac
+exit 0
+EOF2
+chmod +x "$tmp/goroot/bin/go" "$tmp/ft/tmux"
+export FAKELOG=$tmp/fake.log FT_WINDOWS=
+# A PATH with Go taken out (the dirs that have it are linked without it).
+mkdir "$tmp/nogo"; nogopath=$tmp/nogo
+for d in ${PATH//:/ }; do
+  if [[ -x $d/go ]]; then for f in "$d"/*; do [[ ${f##*/} == go ]] || ln -sf "$f" "$tmp/nogo/"; done; else nogopath+=:$d; fi
+done
+ctmux() { : > "$FAKELOG"; env -u TMUX PATH=$tmp/ft:$PATH COBI_GOROOT=$tmp/goroot "$@" "$r/bin/cobi" tmux 2>&1; }
+newsess() { grep -E 'new-(session|window)' "$FAKELOG"; }
+
+out=$(ctmux env)
+check 'grep -q "^go GOTOOLCHAIN=local build -o $r/bin/cobi-tui.tmp ./cmd/cobi-tui" "$FAKELOG" && [[ -x $r/bin/cobi-tui && ! -e $r/bin/cobi-tui.tmp ]]' "tmux: a missing cobi-tui is built (no toolchain download)"
+check '[[ $(newsess) == *"watch --tui; tmux kill-window"* ]] && ! grep -q split-window "$FAKELOG"' "tmux: window 1 runs the TUI, without the audit pane"
+check '[[ $(grep -c "watch --tui" "$FAKELOG") == 1 ]]' "tmux: one window runs the TUI and its checks, nothing else starts them"
+out=$(ctmux env)
+check '! grep -q "^go " "$FAKELOG" && [[ $out != *building* && $(newsess) == *"watch --tui"* ]]' "tmux: a fresh cobi-tui is not built again"
+touch -d '1 hour ago' "$r/bin/cobi-tui"
+out=$(ctmux env)
+check '! grep -q "^go " "$FAKELOG"' "tmux: sources older than the binary: no build"
+touch "$r/cmd/cobi-tui/view.go"
+out=$(ctmux env)
+check 'grep -q "^go " "$FAKELOG" && [[ $out == *"building cobi-tui"* ]]' "tmux: a changed source rebuilds cobi-tui"
+touch -d '2 hours ago' "$r/cmd/cobi-tui/view.go"; touch -d '1 hour ago' "$r/bin/cobi-tui"; touch "$r/go.sum"
+out=$(ctmux env)
+check 'grep -q "^go " "$FAKELOG"' "tmux: a changed go.sum rebuilds cobi-tui"
+touch -d '2 hours ago' "$r/go.sum"
+touch -d '1 hour ago' "$r/bin/cobi-tui"; touch "$r/go.mod"
+out=$(ctmux env FAKE_GO_FAIL=1)
+check '[[ $out == *"building cobi-tui failed (main.go:1:1: boom)"*"old watch"* && $(wc -l <<< "$out") == 2 ]] && [[ $(newsess) == *"watch; tmux kill-window"* && $(newsess) != *--tui* ]] && grep -q "split-window.* audit" "$FAKELOG" && [[ ! -e $r/bin/cobi-tui.tmp ]]' "tmux: a failed build says why in one line and falls back to watch + audit"
+rm -f "$r/bin/cobi-tui"
+out=$(ctmux env PATH=$tmp/ft:$nogopath COBI_GOROOT=$tmp/nogoroot)
+check '[[ $out == *"no Go found"* && $(newsess) == *"watch; tmux kill-window"* && $(newsess) != *--tui* ]] && grep -q "split-window.* audit" "$FAKELOG" && [[ ! -e $r/bin/cobi-tui ]]' "tmux: no Go: one line, then watch + audit"
+mkdir -p "$tmp/mise/shims"; printf '#!/bin/sh\necho shim >> "$FAKELOG"\n' > "$tmp/mise/shims/go"; chmod +x "$tmp/mise/shims/go"
+out=$(ctmux env PATH=$tmp/ft:$tmp/mise/shims:$nogopath COBI_GOROOT=$tmp/nogoroot)
+check '[[ $out == *"no Go found"* ]] && ! grep -q shim "$FAKELOG"' "tmux: a mise shim is not used as Go"
+mkdir -p "$tmp/pathgo"; cp "$tmp/goroot/bin/go" "$tmp/pathgo/go"
+out=$(ctmux env PATH=$tmp/ft:$tmp/mise/shims:$tmp/pathgo:$nogopath COBI_GOROOT=$tmp/nogoroot)
+check 'grep -q "^go " "$FAKELOG" && ! grep -q shim "$FAKELOG" && [[ -x $r/bin/cobi-tui ]]' "tmux: Go on PATH is used when there is no COBI_GOROOT, past the shim"
+check 'git -C "$R" check-ignore -q bin/cobi-tui' "bin/cobi-tui is ignored by git"
+
+# Window 1 closed in a running server (ensure_watch), from outside tmux and inside the agents tmux.
+rm -f "$r/bin/cobi-tui"
+out=$(ctmux env FT_HAS=0 FT_WINDOWS=$'proj/login-fix\nother')
+check 'grep -q "new-window -d -b -t agents:^ -n watch .*watch --tui" "$FAKELOG" && grep -q "^go " "$FAKELOG" && ! grep -q "new-session" "$FAKELOG" && ! grep -q split-window "$FAKELOG"' "tmux: window 1 gone, outside tmux: the TUI window comes back first, built if needed"
+out=$(ctmux env FT_HAS=0 FT_WINDOWS=$'watch\nproj/login-fix')
+check '! grep -q "^go \|new-window -d -b" "$FAKELOG"' "tmux: window 1 there: nothing is built or opened"
+rm -f "$r/bin/cobi-tui"
+out=$(ctmux env FT_HAS=0 FT_WINDOWS=none COBI_GOROOT=$tmp/nogoroot PATH=$tmp/ft:$nogopath)
+check '[[ $out == *"no Go found"* ]] && grep -q "new-window -d -b -t agents:^ -n watch .*watch; tmux kill-window" "$FAKELOG" && grep -q "split-window.* audit" "$FAKELOG"' "tmux: window 1 gone, no Go: watch + audit come back"
+: > "$FAKELOG"
+env TMUX=/x/cobi,1,0 PATH=$tmp/ft:$PATH COBI_GOROOT=$tmp/goroot FT_WINDOWS=x "$r/bin/cobi" tmux >/dev/null 2>&1
+check 'grep -q "new-window -d -b -t agents:^ -n watch .*watch --tui" "$FAKELOG" && [[ -x $r/bin/cobi-tui ]]' "tmux: inside the agents tmux: window 1 comes back with the TUI"
+# The window's command: checks in the background, the TUI in front; both end together.
+: > "$FAKELOG"
+env TMUX_PANE=%7 FT_PANE=1 FT_WINDOWS=$'1 watch\n2 proj/login-fix' PATH=$tmp/ft:$PATH COBI_NO_COI=1 "$r/bin/cobi" watch --tui >/dev/null 2>&1
+check 'grep -q "^tui COBI_BIN=$r/bin/cobi$" "$FAKELOG"' "watch --tui: runs cobi-tui with this cobi"
+check '[[ $(grep -c "set -w -t agents:2 @cobi" "$FAKELOG") == 1 && $(grep -c "display-message.* -t %7" "$FAKELOG") == 1 ]]' "watch --tui: the checks run next to the TUI, one round, and end when their pane is gone"
+out=$(timeout 2 env PATH=$tmp/ft:$PATH "$r/bin/cobi" watch 2>&1 </dev/null | head -c 4000 || true)
+check '[[ $out == *"✻ tasks"* && $out == *login-fix* ]]' "watch by hand keeps the old screen"
 echo PASS

@@ -22,14 +22,37 @@ tmux_plugins() {
   done
 }
 
-# Outside tmux: start (or resume) the `agents` session on cobi's own tmux server, window 1 = watch.
+# Makes sure bin/cobi-tui exists and is not older than its Go sources, building it on the host if needed.
+# Go: go_root, then `go` on PATH, never a mise shim (it fails without a global version). Toolchain downloads are off.
+# On failure says why in one line and returns 1: cobi works without the TUI.
+ensure_tui() {
+  local bin=$R/bin/cobi-tui go out
+  [[ -x $bin && -z $(find "$R/cmd/cobi-tui" "$R/go.mod" "$R/go.sum" -maxdepth 1 -type f \
+    \( -name '*.go' -o -name go.mod -o -name go.sum \) -newer "$bin" -print -quit 2>/dev/null) ]] && return 0
+  go=$(go_root); go=${go:+$go/bin/go}
+  if [[ ! -x $go ]]; then
+    go=
+    while read -r out; do [[ $out == */mise/shims/* ]] || { go=$out; break; }; done < <(type -ap go)
+  fi
+  [[ -n $go ]] || { echo "cobi: no Go found (COBI_GOROOT, mise, PATH), cobi-tui not built: using the old watch" >&2; return 1; }
+  echo "cobi: building cobi-tui" >&2
+  if ! out=$(cd "$R" && GOTOOLCHAIN=local "$go" build -o "$bin.tmp" ./cmd/cobi-tui 2>&1); then
+    rm -f "$bin.tmp"
+    echo "cobi: building cobi-tui failed ($(tail -n1 <<< "$out" | cut -c1-200)): using the old watch" >&2
+    return 1
+  fi
+  mv -f "$bin.tmp" "$bin"
+}
+
+# Outside tmux: start (or resume) the `agents` session on cobi's own tmux server, window 1 = cobi-tui (or watch).
 # Inside tmux: open a window for every running task that has none yet.
 cmd_tmux() {
   if [[ -z ${TMUX:-} ]]; then
     local t=(tmux -L cobi) sock
     if ! "${t[@]}" has-session -t agents 2>/dev/null; then
       tmux_plugins
-      COBI_ROOT=$R "${t[@]}" -f "$R/tmux/tmux.conf" new-session -d -s agents -n watch "$WATCH_CMD"
+      pick_watch
+      COBI_ROOT=$R "${t[@]}" -f "$R/tmux/tmux.conf" new-session -d -s agents -n watch "$WIN_CMD"
       watch_panes
     else
       ensure_watch
@@ -88,14 +111,22 @@ cmd_limits() {
 # If the watch window was closed, put it back as the first window of the agents session.
 ensure_watch() {
   tmux -L cobi list-windows -t agents -F '#W' 2>/dev/null | grep -qx watch && return 0
-  tmux -L cobi new-window -d -b -t 'agents:^' -n watch "$WATCH_CMD"
+  pick_watch
+  tmux -L cobi new-window -d -b -t 'agents:^' -n watch "$WIN_CMD"
   watch_panes
 }
 
-# Window 1: the watch table on top, the audit log of all tasks below. Quitting watch closes the window,
-# so ensure_watch rebuilds both panes. No activity marker: watch redraws every few seconds.
+# Window 1 runs the TUI when it can be built, else the old watch table on top and the audit log below. Quitting
+# either closes the window, so ensure_watch rebuilds it. The TUI window also runs the notifications and the senior
+# start (`cobi watch --tui`): they live and die with that one window, so there is only ever one of them.
+# Sets WIN_CMD and WIN_TUI (non-empty: the TUI).
 WATCH_CMD="'$R/bin/cobi' watch; tmux kill-window -t \"\$TMUX_PANE\""
+TUI_CMD="'$R/bin/cobi' watch --tui; tmux kill-window -t \"\$TMUX_PANE\""
+pick_watch() {
+  if ensure_tui; then WIN_CMD=$TUI_CMD WIN_TUI=1; else WIN_CMD=$WATCH_CMD WIN_TUI=; fi
+}
+# The old watch needs the audit log below it; the TUI has its own. No activity marker: both redraw all the time.
 watch_panes() {
   tmux -L cobi set -w -t agents:watch monitor-activity off
-  tmux -L cobi split-window -d -v -l 35% -t agents:watch "'$R/bin/cobi' audit"
+  [[ -n $WIN_TUI ]] || tmux -L cobi split-window -d -v -l 35% -t agents:watch "'$R/bin/cobi' audit"
 }

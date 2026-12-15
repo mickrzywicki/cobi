@@ -40,9 +40,10 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
 anywhere:
   cobi ls [--json]         all tasks: state, heartbeat, container (--json: for frontends)
   cobi watch               live table + desktop notification when an agent needs you
-  cobi tmux                outside tmux: open the agents tmux (watch + a window per running task)
+  cobi tmux                outside tmux: open the agents tmux (cobi-tui, built if needed, or else watch + audit; plus a
+                           window per running task)
                            inside tmux: add windows for running tasks
-  cobi audit               coi security events of all tasks (bottom of the watch window)
+  cobi audit               coi security events of all tasks (bottom of the watch window, when cobi-tui is not used)
   cobi events [--since <unix-ts>]   stream of states, agent activity and security events, JSON lines (for frontends)
   cobi limits              Claude usage limits (5h / 7d) as a tmux status segment
   cobi doctor              check that this machine is ready, with a fix for everything that is missing

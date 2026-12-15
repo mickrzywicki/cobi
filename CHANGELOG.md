@@ -4,6 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 
 ## Unreleased
 
+- `tmux`: window 1 is `cobi-tui`, built on the host when missing or older than its sources. Without Go, or when the build fails, it says why in one line and opens `watch` + `audit` as before. The notifications and the senior start run in the same window (`watch --tui`), once, and end with it. `watch` typed by hand is unchanged.
 - `ls --json`: every task and the usage limits as one JSON document, for frontends.
 - `peek`: the agent's current screen as plain text, for frontends.
 - `events`: task states, the agent's tool calls (logged by a new hook) and security events as a JSON stream, for frontends.

@@ -31,13 +31,16 @@ need_task() { [[ -n $BRANCH ]] || die "no task '$P/$1' (see: cobi ls)"; }
 
 is_protected() { case $1 in main|master|production|"$MAIN") return 0 ;; esac; return 1; }
 
+# The host's Go install: COBI_GOROOT, else the newest Go that mise installed (may be a path with no Go in it).
+go_root() { printf '%s' "${COBI_GOROOT:-$(readlink -f "$HOME/.local/share/mise/installs/go/latest" 2>/dev/null || true)}"; }
+
 # coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml.
 coi_env() {
   mkdir -p "$STATE"
   sed "s#@BOX@#$R/box#g" "$R/coi/config.toml" > "$STATE/coi.toml"
   # Go for the agents, read-only: the image has none, and the Go proxy sends toolchain downloads to
   # storage.googleapis.com, which would be a way out. COBI_GOROOT, else the newest Go that mise installed.
-  local go=${COBI_GOROOT:-$(readlink -f "$HOME/.local/share/mise/installs/go/latest" 2>/dev/null || true)}
+  local go; go=$(go_root)
   [[ -x $go/bin/go ]] && printf '\n[[mounts.default]]\nhost = "%s"\ncontainer = "/opt/go"\nreadonly = true\n' "$go" >> "$STATE/coi.toml"
   # Senior review: headless `claude -p` (coi prompt mode needs bypass) in a throwaway container, read-only job.
   sed -e 's#^binary = .*#binary = "/opt/task/senior-claude"#' -e 's#^permission_mode = .*#permission_mode = "bypass"#' \

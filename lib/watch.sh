@@ -185,8 +185,33 @@ watch_open() {
   tmux -L cobi new-window -t agents -n "$key" -e "COI_CONFIG=$COI_CONFIG" coi attach "$name"
 }
 
+# What the old watch does besides drawing: state marks in tmux, notifications, the senior start. Runs next to the
+# TUI, in its window; ends when that pane is gone (window closed, tmux stopped), so it cannot outlive it.
+watch_checks() {
+  while :; do
+    each_task watch_check || true
+    tmux -L cobi display-message -p -t "${TMUX_PANE:-}" '' >/dev/null 2>&1 || return 0
+    sleep 5
+  done
+}
+
+# Window 1 of `cobi tmux` when the TUI is used: the checks in the background, the TUI in front.
+watch_tui() {
+  local pid
+  [[ -x $R/bin/cobi-tui ]] || die "bin/cobi-tui is not built: cobi tmux builds it"
+  mkdir -p "$STATE"
+  watch_checks </dev/null 2>"$STATE/watch-checks.log" &   # stdout stays: the fallback bell of play_sound
+  pid=$!
+  # shellcheck disable=SC2064  # expand now: pid is local
+  trap "kill $pid 2>/dev/null || true" EXIT
+  COBI_BIN=$R/bin/cobi "$R/bin/cobi-tui" || read -rsn1 -t 30 -p "cobi-tui stopped with an error (see above): press any key" || true
+}
+
 cmd_watch() {
   local k
+  case ${1:-} in
+    --tui) watch_tui; return ;;
+  esac
   trap 'printf "\e[?7h\e[?25h"' EXIT   # give the cursor and line wrap back
   key() { printf '%s' "$C_ACCENT$C_BOLD$1$C_OFF $C_MUTED$2$C_OFF   "; }
   while :; do

@@ -58,7 +58,7 @@ Your projects must be directly in `~/workspace` and have an `origin` remote. Oth
 ## Your first task
 
 ```bash
-cobi tmux                        # the agents' tmux; window 1 lists the tasks: keep it running
+cobi tmux                        # the agents' tmux; window 1 lists the tasks (cobi-tui): keep it running
                                  # Ctrl-b c opens a new window for the rest:
 cd ~/workspace/my-app
 cobi new login-fix               # clone + container, Claude opens in its own window: tell it what to do
@@ -107,16 +107,23 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 The JSON is a contract, version 1, with examples in [tests/contract/](tests/contract/). `events` first sends every
 task's state, and the last 20 tool calls and the latest security events of each (with `--since`: all of them from that
 time). It sends nothing when a task is removed: `ls --json` shows that. The state `senior` means a review is due or
-running; only `cobi watch` starts it.
+running; only the checks of `cobi watch` start it (`cobi tmux` runs them for you, also with `cobi-tui`).
 
 ## TUI
 
 `cobi-tui` is a fuller screen for the same tasks. It only shows what cobi's commands say ([what it expects](docs/tui-contract.md)) and runs cobi's commands; windows are handled with tmux.
-It does not notify you or start the senior yet, so keep `cobi watch` running. Build it with Go 1.27.5 or newer:
+`cobi tmux` runs it as window 1, instead of `cobi watch` + `cobi audit`. It builds `bin/cobi-tui` itself when that is
+missing or older than `cmd/cobi-tui/*.go`, `go.mod` or `go.sum` (Go 1.27.5 or newer, from `COBI_GOROOT`, mise or `PATH`;
+no toolchain downloads). Without Go, or when the build fails, it says why in one line and opens the old `watch` +
+`audit` panes: cobi works without Go.
+
+The TUI does not notify you or start the senior. Window 1 therefore also runs the checks of `cobi watch` without a
+screen (`cobi watch --tui`), exactly once: they end with that window. If you quit the TUI, the window closes;
+`cobi tmux` brings it back. Typed by hand, `cobi watch` still shows the old screen. Build or run the TUI yourself:
 
 ```bash
 cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
-bin/cobi-tui          # uses `cobi` from PATH, or $COBI_BIN
+bin/cobi-tui          # uses `cobi` from PATH, or $COBI_BIN; no notifications then
 ```
 
 It shows your Claude limits, the tasks with their state and activity of the last 15 minutes, coi's security events (a
@@ -199,7 +206,7 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 | `Login expired` in a container | `/exit`, then `cobi start <id> --resume`: it gets a fresh copy of the host's login |
 | the agent cannot download something | its domain is not on the allowlist, see "Make it yours" |
 | `frozen` in the task list | the container was paused (`coi freeze`, or `auto_pause_on_high = true`): `cobi audit` says why, `coi kill <container>` ends it |
-| the senior never starts | `cobi watch` (window 1 of `cobi tmux`) must be running |
+| the senior never starts | window 1 of `cobi tmux` must be running (it runs the checks, also next to `cobi-tui`); their errors: `state/watch-checks.log` |
 
 ## Update and develop
 

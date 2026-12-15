@@ -58,6 +58,34 @@ Pasek na dole:
 Wyjście z Claude (`/exit`) kończy sesję agenta i zostawia w oknie powłokę kontenera. `cobi start <id>` sam ją zamyka i uruchamia
 agenta od nowa na tym samym klonie. Z `--resume` agent pamięta dotychczasową rozmowę, a konfigurację cobi dostaje aktualną.
 
+## TUI
+
+`cobi-tui` to bogatszy ekran z tymi samymi taskami. Pokazuje tylko to, co mówią komendy cobi ([czego oczekuje](tui-contract.md), po angielsku), i uruchamia komendy cobi;
+okna obsługuje przez tmux.
+Nie wysyła jeszcze powiadomień i nie uruchamia seniora, więc `cobi watch` musi dalej działać. Budowanie (Go 1.27.5 lub nowsze):
+
+```bash
+cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
+bin/cobi-tui          # używa `cobi` z PATH albo $COBI_BIN
+```
+
+Pokazuje limity Claude, taski ze stanem i aktywnością z ostatnich 15 minut, zdarzenia bezpieczeństwa coi (`high` i
+`critical` otwierają okienko) oraz dla wybranego taska: ekran agenta na żywo, oś czasu jego wywołań narzędzi i werdykt
+review.
+
+| Klawisz | Działanie |
+|---|---|
+| `↑` `↓` | wybór taska |
+| `tab` | ekran na żywo, aktywność, review |
+| `enter` | przejście do okna taska w tmux cobi |
+| `o` | otwiera okno działającego agenta, który go nie ma |
+| `m` | wiadomość do agenta, `ctrl+s` wysyła |
+| `s` | uruchamia agenta od nowa, pyta, czy kontynuować rozmowę |
+| `d` | `cobi diff` w `less` |
+| `u` | sync: agent dostaje najnowszy `origin/main` do scalenia (`cobi sync`), najpierw pyta |
+| `k`, `r` | ubicie kontenera, usunięcie taska; oba najpierw pytają |
+| `?`, `q` | pomoc, wyjście |
+
 ## Cykl pracy nad jednym feature
 
 ```bash
@@ -172,6 +200,8 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 | `cobi attach <id>` | projekt | wejście do tmux agenta w kontenerze |
 | `cobi say <id> "tekst"` | projekt | wpisanie tekstu agentowi |
 | `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
+| `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
+| `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
 | `cobi diff <id>` | projekt | nieprzejęte commity i ryzykowne pliki |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
 | `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way) |

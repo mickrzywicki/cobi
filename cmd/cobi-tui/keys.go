@@ -1,0 +1,274 @@
+// Keys, dialogs and the actions they start. Every action runs as a tea.Cmd, so the screen stays live.
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
+	key := k.String()
+	switch m.dlg.kind {
+	case dlgNone:
+		return m.mainKey(key)
+	case dlgMessage:
+		switch key {
+		case "ctrl+s":
+			return m.send()
+		case "esc", "ctrl+c":
+			m.drafts[m.dlg.task.key()] = m.input.Value()
+			m.dlg = dialog{}
+			return nil
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(k)
+		return cmd
+	case dlgAlert:
+		return m.alertKey(key)
+	}
+
+	d := m.dlg
+	m.dlg = dialog{}
+	yes := key == "y" || key == "Y"
+	switch {
+	case d.kind == dlgStart && (yes || key == "enter"):
+		return m.start(d.task, "--resume")
+	case d.kind == dlgStart && (key == "n" || key == "N"):
+		return m.start(d.task)
+	case d.kind == dlgKill && yes:
+		return m.cobi(d.task, "kill", "killed "+d.task.Container+" ("+d.task.key()+")", "kill")
+	case d.kind == dlgSync && yes:
+		return m.cobi(d.task, "sync", "told "+d.task.key()+" to merge the newest main", "sync")
+	case d.kind == dlgRemove && yes:
+		return m.cobi(d.task, "rm", "removed "+d.task.key(), "rm")
+	case d.kind == dlgForce && yes:
+		return m.cobi(d.task, "rm --force", "removed "+d.task.key(), "rm", "--force")
+	case key == "ctrl+c":
+		return tea.Quit
+	}
+	return nil
+}
+
+func (m *model) mainKey(key string) tea.Cmd {
+	armed := m.quitArmed
+	m.quitArmed = false
+	switch key {
+	case "ctrl+c":
+		return tea.Quit
+	case "q":
+		if len(m.busy) > 0 && !armed {
+			m.quitArmed = true
+			var running []string
+			for task, verb := range m.busy {
+				running = append(running, verb+" "+task)
+			}
+			m.say("still running: "+strings.Join(running, ", ")+". q again quits anyway", true)
+			return nil
+		}
+		return tea.Quit
+	case "up", "down":
+		step := 1
+		if key == "up" {
+			step = -1
+		}
+		before := m.selKey
+		m.selectTask(m.sel + step)
+		if m.selKey != before {
+			return m.peekCmd()
+		}
+		return nil
+	case "tab":
+		m.tab = (m.tab + 1) % 3
+		return m.peekCmd()
+	case "?":
+		m.dlg = dialog{kind: dlgHelp}
+		return nil
+	}
+
+	t, ok := m.selected()
+	if !ok {
+		return nil
+	}
+	switch key {
+	case "enter", "o", "s", "m", "d", "k", "r", "u":
+	default:
+		return nil
+	}
+	if err := t.check(); err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+
+	switch key {
+	case "enter":
+		return m.goTo(t)
+	case "o":
+		return m.act(t, "open", "window of "+t.key()+" selected in cobi tmux", func() (string, error) { return m.be.openWindow(t) })
+	case "s":
+		m.dlg = dialog{kind: dlgStart, task: t}
+	case "m":
+		return m.compose(t)
+	case "d":
+		return m.diff(t)
+	case "k":
+		m.dlg = dialog{kind: dlgKill, task: t}
+	case "r":
+		m.dlg = dialog{kind: dlgRemove, task: t}
+	case "u":
+		m.dlg = dialog{kind: dlgSync, task: t}
+	}
+	return nil
+}
+
+func (m *model) alertKey(key string) tea.Cmd {
+	switch key {
+	case "ctrl+c":
+		return tea.Quit
+	case "esc":
+		m.dlg = dialog{}
+	case "k", "m":
+		i, ok := m.find(m.dlg.alert.Task)
+		if !ok {
+			m.say("no task "+m.dlg.alert.Task+" in the list", true)
+			m.dlg = dialog{}
+			return nil
+		}
+		m.selectTask(i)
+		m.dlg = dialog{}
+		return tea.Batch(m.mainKey(key), m.peekCmd())
+	}
+	return nil
+}
+
+// act starts an action on a task, one at a time per task.
+func (m *model) act(t task, verb, ok string, run func() (string, error)) tea.Cmd {
+	if m.refuseBusy(t) {
+		return nil
+	}
+	m.busy[t.key()] = verb
+	m.say(verb+" "+t.key()+"…", false)
+	return func() tea.Msg {
+		out, err := run()
+		return doneMsg{t, verb, ok, out, err}
+	}
+}
+
+func (m *model) refuseBusy(t task) bool {
+	verb, busy := m.busy[t.key()]
+	if busy {
+		m.say(t.key()+": "+verb+" is still running", true)
+	}
+	return busy
+}
+
+// cobi runs `cobi <args[0]> <id> [args[1:]]` in the task's project.
+func (m *model) cobi(t task, verb, ok string, args ...string) tea.Cmd {
+	cmd, err := m.be.command(t, args[0], args[1:]...)
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	return m.act(t, verb, ok, func() (string, error) { return output(cmd) })
+}
+
+func (m *model) start(t task, args ...string) tea.Cmd {
+	ok := "started " + t.key()
+	// In tmux, cobi opens the agent's window itself.
+	if os.Getenv("TMUX") != "" {
+		return m.cobi(t, "start", ok, append([]string{"start"}, args...)...)
+	}
+	// Outside, it runs the agent's session in this terminal.
+	cmd, err := m.be.command(t, "start", args...)
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	if m.refuseBusy(t) {
+		return nil
+	}
+	m.busy[t.key()] = "start"
+	return tea.Exec(foreground{cmd}, func(err error) tea.Msg { return doneMsg{t, "start", ok, "", err} })
+}
+
+func (m *model) goTo(t task) tea.Cmd {
+	if t.Window == nil {
+		m.say(t.key()+" has no window: o opens one", true)
+		return nil
+	}
+	index := *t.Window
+	return func() tea.Msg {
+		out, err := selectWindow(index)
+		return doneMsg{t, "go to", fmt.Sprintf("window %d selected in cobi tmux", index), out, err}
+	}
+}
+
+func (m *model) diff(t task) tea.Cmd {
+	cmd, err := m.be.command(t, "diff")
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	return tea.Exec(newPager(cmd), func(err error) tea.Msg { return doneMsg{t, "diff", "", "", err} })
+}
+
+func (m *model) compose(t task) tea.Cmd {
+	m.dlg = dialog{kind: dlgMessage, task: t}
+	m.input.Reset()
+	m.input.SetValue(m.drafts[t.key()])
+	m.sizeInput()
+	return m.input.Focus()
+}
+
+func (m *model) sizeInput() {
+	m.input.SetWidth(max(20, m.popupWidth()-4)) // the inside of its popup
+	m.input.SetHeight(max(3, min(10, m.height-10)))
+}
+
+func (m *model) send() tea.Cmd {
+	t, text := m.dlg.task, m.input.Value()
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	cmd, err := m.be.command(t, "say")
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	cmd.Stdin = strings.NewReader(text)
+	run := m.act(t, "say", "sent to "+t.key(), func() (string, error) { return output(cmd) })
+	if run != nil { // refused: the message stays in the input
+		m.drafts[t.key()] = text // until it arrives
+		m.dlg = dialog{}
+	}
+	return run
+}
+
+// done reports the end of an action and reads the task list again.
+func (m *model) done(msg doneMsg) tea.Cmd {
+	key := msg.task.key()
+	if m.busy[key] == msg.verb {
+		delete(m.busy, key)
+	}
+	if msg.err != nil {
+		reason := lastLine(msg.out)
+		if reason == "" {
+			reason = msg.err.Error()
+		}
+		m.say(msg.verb+" "+key+" failed: "+reason, true)
+		// Like watch: offer --force only after rm refused.
+		if msg.verb == "rm" && m.dlg.kind == dlgNone {
+			m.dlg = dialog{kind: dlgForce, task: msg.task, why: msg.out}
+		}
+		return m.listCmd()
+	}
+	if msg.verb == "say" {
+		delete(m.drafts, key)
+	}
+	if msg.ok != "" {
+		m.say(msg.ok, false)
+	}
+	return m.listCmd()
+}

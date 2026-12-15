@@ -7,6 +7,9 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 - `ls --json`: every task and the usage limits as one JSON document, for frontends.
 - `peek`: the agent's current screen as plain text, for frontends.
 - `events`: task states, the agent's tool calls (logged by a new hook) and security events as a JSON stream, for frontends.
+- `kill <id>`: kills the task's container at once, what `k` in `watch` does; `watch` now calls it.
+- `sync <id>`: gives the agent the newest `origin/main` as a git bundle in its clone and tells it to merge it.
+- `cobi-tui`, a terminal UI in Go (`cmd/cobi-tui`): tasks, live screen, activity, review and audit, with the `watch` actions.
 
 ## 0.2.0 - 2026-12-14
 

@@ -1,0 +1,64 @@
+# What cobi-tui needs from cobi: contract version 1
+
+`cobi-tui` reads three commands of [`lib/api.sh`](../lib/api.sh). Examples of their output, written by `test.sh` from the
+real commands, are in [`tests/contract/`](../tests/contract/): `ls.json`, `events.jsonl`, `peek.txt`. `go test` reads
+them too.
+
+Times are Unix seconds. Every JSON object starts from `"v":1` (the number): another version stops the TUI. A command
+that fails exits non-zero; the last line it wrote to stderr is shown to the user.
+
+Names: a project matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, an id `^[a-z0-9][a-z0-9-]{0,30}$`, a container
+`^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`. The TUI shows other names but refuses to act on them.
+
+## `cobi ls --json`
+
+Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
+
+```
+{"v":1, "now":int,
+ "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
+           "container":str, "container_status":str, "window":int|null,
+           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int}],
+ "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `working`, `needs_input`, `idle`, `senior`, `stale`, `frozen`, `exited`, `gone`, `stopped` or `starting`; anything else shows as `starting` |
+| `beat_min` | whole minutes since the agent last reported, `null` if unknown |
+| `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
+| `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
+| `limits.hr` | when the 5 hour window resets |
+| `limits.ts` | when the numbers were reported |
+
+The tasks are listed in the order given.
+
+## `cobi events`
+
+Kept running, in any directory, and started again when it ends. Prints one object per line, for all tasks:
+
+```
+{"v":1, "ts":int, "task":"project/id", "kind":"state",    "state":str}
+{"v":1, "ts":int, "task":"project/id", "kind":"activity", "phase":"pre"|"post", "tool":str, "summary":str, "ok":bool|null}
+{"v":1, "ts":int, "task":"project/id", "kind":"audit",    "level":str, "title":str, "description":str, "suspects":[str], "repeats":int}
+```
+
+- A line is at most 64 KB. Longer lines, broken JSON, lines without `v` or a `ts` above 0, unknown kinds and bad task
+  names are skipped.
+- After a restart, old lines are sent again. A line is dropped while the new run has sent it no more often than the TUI
+  already has it (two calls in one second print the same line), among the last 4000. A `state` that did not change adds
+  nothing.
+- Lines need not come in the order of their `ts`: a task's `state` comes before its older calls.
+- A `post` belongs to the `pre` with the same `tool` and `summary`. `Edit`, `Write`, `Read`, `Bash`, `Task` and `Agent`
+  have their own icons.
+- A `high` or `critical` audit event opens a popup, if it is at most a minute older than the TUI.
+
+## `cobi peek <id>`
+
+Run every 1 s for the selected task while its live screen shows, at most 10 s, in `$COBI_PROJECTS/<project>`. Prints the
+agent's screen as plain text. Only the last 64 KB are read.
+
+## Other commands the TUI runs
+
+These exist already: `cobi start <id> [--resume]`, `say <id>` (message on stdin), `diff <id>`, `rm <id> [--force]` and
+`attach <id>`, `kill <id>` and `sync <id>` (a failure's last line on stderr is shown), all in `$COBI_PROJECTS/<project>`; and `tmux -L cobi`. The TUI runs no `coi`.

@@ -89,6 +89,8 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi start <id> [--resume]` | start it again after `/exit` or a reboot; `--resume` continues the conversation |
 | `cobi attach <id>` | open the agent's session in this terminal |
 | `cobi say <id> [text]` | send a message; without text it reads stdin: `cobi say <id> < notes.md` |
+| `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); with no agent running the bundle is still written and you are told to run it again after `cobi start` |
+| `cobi kill <id>` | kill the container at once (what `k` in `cobi watch` does); the clone stays, `cobi start <id>` brings the agent back |
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits |
@@ -106,6 +108,33 @@ The JSON is a contract, version 1, with examples in [tests/contract/](tests/cont
 task's state, and the last 20 tool calls and the latest security events of each (with `--since`: all of them from that
 time). It sends nothing when a task is removed: `ls --json` shows that. The state `senior` means a review is due or
 running; only `cobi watch` starts it.
+
+## TUI
+
+`cobi-tui` is a fuller screen for the same tasks. It only shows what cobi's commands say ([what it expects](docs/tui-contract.md)) and runs cobi's commands; windows are handled with tmux.
+It does not notify you or start the senior yet, so keep `cobi watch` running. Build it with Go 1.27.5 or newer:
+
+```bash
+cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
+bin/cobi-tui          # uses `cobi` from PATH, or $COBI_BIN
+```
+
+It shows your Claude limits, the tasks with their state and activity of the last 15 minutes, coi's security events (a
+high or critical one opens a popup) and, for the selected task, its live screen, a timeline of its tool calls and the
+review verdict.
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` | choose a task |
+| `tab` | live screen, activity, review |
+| `enter` | go to the task's window in cobi tmux |
+| `o` | open a window for a running agent that has none |
+| `m` | write the agent a message, `ctrl+s` sends it |
+| `s` | start its agent again, asks whether to continue the conversation |
+| `d` | `cobi diff` in `less` |
+| `u` | sync: give the agent the newest `origin/main` to merge (`cobi sync`), asks first |
+| `k`, `r` | kill the container, remove the task; both ask first |
+| `?`, `q` | help, quit |
 
 ## How the review works
 
@@ -177,13 +206,15 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 ```bash
 git pull && cobi doctor
 ./test.sh               # offline, needs no coi; COBI_FIXTURES=1 ./test.sh rewrites tests/contract/
+go test ./...           # cobi-tui, against a fake cobi
 shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline
 ```
 
 Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`
-new/start/attach/say/rm, `review.sh` diff/try/apply, `senior.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
+new/start/attach/say/sync/kill/rm, `review.sh` diff/try/apply, `senior.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
 `api.sh` the frontend commands, `doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
-what the agents run and read.
+what the agents run and read. `cmd/cobi-tui/` is the TUI in Go; `go.mod` ignores `state/`, so `go test ./...`
+and `go build ./...` never compile what agents wrote there.
 
 cobi was developed with coi 0.19.0, Incus 7.7 and Claude Code 2.1.345. Changes are listed in [CHANGELOG.md](CHANGELOG.md);
 versions are git tags. All its files stay in this directory (`state/` holds clones and reports), next to what coi keeps in `~/.coi`.

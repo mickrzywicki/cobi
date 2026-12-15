@@ -17,13 +17,61 @@ risky() {
   echo
 }
 
+# The commit or tree the agent's work is diffed from ($1: the agent's tip), for diff, try and apply.
+# $REF/applied is the agent commit you took last; $REF/synced the commit the host last gave the agent (cobi sync:
+# origin/main, apply --agent: your branch). The agent's tip contains what it was given, so a diff from applied alone
+# offers that again, and a file both sides touched then conflicts with itself. Which base is right:
+#  - no sync, or the agent has not merged it yet (not in its tip), or it is inside applied already (you took work that
+#    had it): applied, as before.
+#  - in its tip but not in your HEAD (you did not merge main into your branch): applied. Main's changes come with the
+#    work, as a merge would bring them.
+#  - in its tip and in your HEAD (you merged main, or it is your own branch, and you may have committed more since,
+#    that is your side of the 3-way merge): you have it, so applied + synced merged into one tree. What you took
+#    before stays taken, and what you left out of your own branch stays out. When the two clash (the agent resolved
+#    that in its merge): synced alone, the diff is then all the agent has beyond what it was given.
+apply_base() {
+  local a=$REF/applied s t
+  s=$(git -C "$TOP" rev-parse -q --verify "$REF/synced^{commit}") || { echo "$a"; return 0; }
+  if git -C "$TOP" merge-base --is-ancestor "$s" "$1" && git -C "$TOP" merge-base --is-ancestor "$s" HEAD \
+      && ! git -C "$TOP" merge-base --is-ancestor "$s" "$a"; then
+    if t=$(git -C "$TOP" merge-tree --write-tree --no-messages "$a" "$s" 2>/dev/null); then echo "$t"; else echo "$s"; fi
+  else
+    echo "$a"
+  fi
+}
+
+# True for a commit the host gave the agent: in origin/main, or in something handed over by hand_to_agent.
+handed() {
+  local r
+  git -C "$TOP" merge-base --is-ancestor "$1" "refs/remotes/origin/$MAIN" && return 0
+  while read -r r; do git -C "$TOP" merge-base --is-ancestor "$1" "$r" && return 0; done \
+    < <(git -C "$TOP" for-each-ref --format='%(refname)' "$REF/handed")
+  return 1
+}
+
+# Would applying base..tip on your HEAD conflict? Tries it with the same git apply --3way, on a copy of the index:
+# no file, ref or real index is touched. Prints the files and returns 0 when it would, returns 1 when it is clean.
+apply_conflicts() {
+  local idx=$T/apply.index files
+  rm -f -- "$idx"; GIT_INDEX_FILE=$idx git -C "$TOP" read-tree HEAD
+  if git -C "$TOP" diff --binary "$1" "$2" | GIT_INDEX_FILE=$idx git -C "$TOP" apply --cached --3way 2>"$T/apply.err"; then
+    rm -f -- "$idx" "$T/apply.err"; return 1
+  fi
+  files=$(GIT_INDEX_FILE=$idx git -C "$TOP" ls-files -u -z | tr '\0' '\n' | cut -f2 | sort -u)
+  # No unmerged entry: the patch did not apply at all (a file you deleted, say); git names the file in its error.
+  [[ -n $files ]] || files=$(sed -n 's/^error: //p' "$T/apply.err")
+  rm -f -- "$idx" "$T/apply.err"
+  printf '%s\n' "${files:-(git did not say which)}"
+}
+
 cmd_diff() {
   [[ $# -eq 1 ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"; fetch_agent
+  local base; base=$(apply_base "$REF/agent")
   echo "== agent commits not applied yet ($BRANCH)"
   git -C "$TOP" --no-pager log --oneline "$REF/applied..$REF/agent"
-  risky "$REF/applied" "$REF/agent"
-  git -C "$TOP" diff --stat -p "$REF/applied" "$REF/agent"
+  risky "$base" "$REF/agent"
+  git -C "$TOP" diff --stat -p "$base" "$REF/agent"
 }
 
 # Test the agent's work on your machine without accepting it: while this runs, your checkout is on the agent's commit
@@ -33,9 +81,10 @@ cmd_diff() {
 cmd_try() {
   [[ $# -ge 1 ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local id=$1 from cur risk ans='' rc=0; shift
+  local id=$1 from cur risk base ans='' rc=0; shift
   git -C "$TOP" diff --quiet && git -C "$TOP" diff --cached --quiet || die "working tree has changes: commit or stash first"
   fetch_agent
+  base=$(apply_base "$REF/agent")   # before the switch: it asks where your HEAD is
   # Your branch, to go back to. Kept in .git for a try that starts where a closed terminal left the last one.
   from=$(try_from_file)
   if cur=$(git -C "$TOP" symbolic-ref -q --short HEAD); then echo "$cur" > "$from"; fi
@@ -45,7 +94,7 @@ cmd_try() {
   git -C "$TOP" -c core.hooksPath=/dev/null switch -q --detach "$REF/agent" || die "could not switch to the agent's code"
   trap : INT   # Ctrl-C ends the command or the question, not the way back
   echo "your checkout now has the agent's code ($(git -C "$TOP" rev-parse --short HEAD)), nothing accepted"
-  risk=$(risky "$REF/applied" "$REF/agent"); [[ -z $risk ]] || printf '%s\n\n' "$risk"
+  risk=$(risky "$base" "$REF/agent"); [[ -z $risk ]] || printf '%s\n\n' "$risk"
   if [[ $# -eq 0 ]]; then
     read -rp "test it, also in other terminals. Enter = done, back to '$cur': " ans || true
   elif [[ -n $risk ]] && { read -rp "run '$*' on your machine with the files above? [y/N] " ans || true; [[ $ans != [yY] ]]; }; then
@@ -101,13 +150,23 @@ propose_msg() {
   printf 'proposed commit message (git commit opens it for editing):\n\n%s\n\n' "    ${msg//$'\n'/$'\n'    }"
 }
 
+# apply <id>: stage the agent's new work on your branch, after a dry run. With conflicts it changes nothing and offers
+# --agent (the agent merges your branch and resolves them) and --here (the markers go into your files, then --resolved).
 cmd_apply() {
-  [[ $# -eq 1 || ( $# -eq 2 && $2 == --resolved ) ]] || usage 1
+  [[ $# -ge 1 && $# -le 2 ]] && [[ -z ${2:-} || $2 == --resolved || $2 == --here || $2 == --agent ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local cur tip shared
-  if [[ ${2:-} == --resolved ]]; then
+  local mode=${2:-} cur tip shared base bad files
+  if [[ $mode == --resolved ]]; then
     tip=$(git -C "$TOP" rev-parse -q --verify "$REF/pending") || die "no conflicted apply pending for $P/$1"
     [[ -z $(git -C "$TOP" diff --name-only --diff-filter=U) ]] || die "unresolved conflicts left: fix them, git add, then retry"
+    # git add clears the unmerged state whatever is in the file: look for the markers themselves, in the files the apply
+    # changed (your tree was clean before it), staged and not. Only the two ends of a conflict: a line of "=======" is
+    # also a Markdown heading. No hook for this: cobi installs nothing into your repo.
+    bad=$({ git -C "$TOP" diff --name-only -z HEAD | xargs -0 -r git --literal-pathspecs -C "$TOP" grep -lIE --cached -e '^(<<<<<<<|>>>>>>>)( |$)' -- || true
+            git -C "$TOP" diff --name-only -z HEAD | xargs -0 -r git --literal-pathspecs -C "$TOP" grep -lIE -e '^(<<<<<<<|>>>>>>>)( |$)' -- || true; } 2>/dev/null | sort -u)
+    [[ -z $bad ]] || die "conflict markers are still in:
+$(sed 's/^/  /' <<< "$bad")
+remove them, git add, then cobi apply $1 --resolved again"
     propose_msg "$tip"
     git -C "$TOP" update-ref "$REF/applied" "$tip"
     git -C "$TOP" update-ref -d "$REF/pending"
@@ -116,23 +175,44 @@ cmd_apply() {
   fi
   cur=$(git -C "$TOP" symbolic-ref -q --short HEAD) || die "detached HEAD (left by cobi try?): git switch $(cat "$(try_from_file)" 2>/dev/null || echo "<your branch>") first"
   is_protected "$cur" && die "you are on '$cur': git switch -c <feature> first"
-  git -C "$TOP" diff --quiet && git -C "$TOP" diff --cached --quiet || die "working tree has changes: commit or stash first"
+  # --agent hands over commits only; what is not committed does not go, and the apply that follows needs a clean tree.
+  [[ $mode == --agent ]] || { git -C "$TOP" diff --quiet && git -C "$TOP" diff --cached --quiet || die "working tree has changes: commit or stash first"; }
   fetch_agent
   tip=$(git -C "$TOP" rev-parse "$REF/agent")
-  # The agent's own commits must never be on your branch: you commit its work yourself.
+  # The agent's own commits must never be on your branch: you commit its work yourself. What the host gave the agent
+  # (origin/main, a bundle of your branch) is not the agent's.
   shared=$(git -C "$TOP" merge-base HEAD "$tip") || die "'$cur' has no common base with the agent's work"
-  if ! git -C "$TOP" merge-base --is-ancestor "$shared" "refs/remotes/origin/$MAIN"; then
+  if ! handed "$shared"; then
     die "'$cur' contains the agent's commits (was it created while on the agent's code?). Take them off your branch, then apply again:
   git rebase --onto $(git -C "$TOP" merge-base "$shared" "refs/remotes/origin/$MAIN" | cut -c1-12) ${shared:0:12}
   git update-ref $REF/applied $(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN" | cut -c1-12)"
   fi
-  if git -C "$TOP" diff --quiet "$REF/applied" "$tip"; then echo "nothing new from $P/$1"; return 0; fi
-  risky "$REF/applied" "$tip"
+  if [[ $mode == --agent ]]; then
+    hand_to_agent "branch '$cur'" HEAD cobi-branch.bundle "cobi apply $1 --agent" "Merge the user's branch into your work and resolve the conflicts: the host put it into /workspace/cobi-branch.bundle. Run: git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch
+Keep what both sides changed, delete the bundle (rm /workspace/cobi-branch.bundle: it must not be committed), run the tests and commit. The user then applies your work again."
+    echo "when it is done: cobi apply $1"
+    return 0
+  fi
+  base=$(apply_base "$tip")
+  if git -C "$TOP" diff --quiet "$base" "$tip"; then echo "nothing new from $P/$1"; return 0; fi
+  risky "$base" "$tip"
+  if [[ $mode != --here ]] && files=$(apply_conflicts "$base" "$tip"); then
+    die "applying $P/$1 to '$cur' would conflict in:
+$(sed 's/^/  /' <<< "$files")
+nothing was changed. Choose:
+  cobi apply $1 --agent   the agent merges your branch into its work and resolves the conflicts; then cobi apply $1 applies cleanly
+  cobi apply $1 --here    the conflict markers go into your files; fix them, git add, then cobi apply $1 --resolved"
+  fi
   # --3way merges around your own edits since the last apply; the agent's blobs are here thanks to fetch_agent.
-  if ! git -C "$TOP" diff --binary "$REF/applied" "$tip" | git -C "$TOP" apply -q --3way; then
+  if ! git -C "$TOP" diff --binary "$base" "$tip" | git -C "$TOP" apply --3way 2>"$T/apply.err"; then
+    sed -n 's/^error: /git: /p' "$T/apply.err" >&2; rm -f -- "$T/apply.err"
+    # Nothing unmerged: it did not apply at all (an untracked file of yours in the way, say). Nothing is pending then,
+    # and --resolved must not mark the work as applied.
+    [[ -n $(git -C "$TOP" diff --name-only --diff-filter=U) ]] || die "could not apply, nothing was changed (git said what is in the way, above)"
     git -C "$TOP" update-ref "$REF/pending" "$tip"
     die "conflicts on '$cur' (see: git status). Abort: git reset --hard.  Or fix, git add, then: cobi apply $1 --resolved"
   fi
+  rm -f -- "$T/apply.err"
   propose_msg "$tip"
   git -C "$TOP" update-ref "$REF/applied" "$tip"
   git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true

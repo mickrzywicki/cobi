@@ -99,11 +99,20 @@ check '[[ $(git diff --cached) == *+3agent* && $(cat g) == *1mine* ]]' "apply me
 git commit -qm mine5
 sed -i 's/^5$/5mine/' g; git commit -qam myedit2
 sed -i 's/^5$/5agent/' "$C/g"; git -C "$C" commit -qam clash
-before=$(git rev-parse refs/task/proj/t1/applied)
+before=$(git rev-parse refs/task/proj/t1/applied); head=$(git rev-parse HEAD)
 refused cobi apply t1                                    # real conflict
-check '[[ $(git rev-parse refs/task/proj/t1/applied) == "$before" && -n $(git diff --name-only --diff-filter=U) ]]' "conflict keeps applied ref, leaves markers"
+check '[[ $(git rev-parse refs/task/proj/t1/applied) == "$before" && $(git rev-parse HEAD) == "$head" && -z $(git status --porcelain) && ! -e .git/MERGE_MSG ]] && ! git rev-parse -q --verify refs/task/proj/t1/pending >/dev/null' "a real conflict changes no file, no index, no ref"
+out=$(cobi apply t1 2>&1 || true)
+check '[[ $out == *"would conflict in:"*"  g"* && $out == *"cobi apply t1 --agent"* && $out == *"cobi apply t1 --here"*"--resolved"* ]]' "a real conflict lists the files and both ways on"
+refused cobi apply t1 --here                             # the old way
+check '[[ $(git rev-parse refs/task/proj/t1/applied) == "$before" && -n $(git diff --name-only --diff-filter=U) ]]' "--here keeps the applied ref and leaves markers"
 refused cobi apply t1 --resolved                         # unmerged paths left
 refused cobi rm t1                                       # conflicted work not applied yet
+git add g                                                # clears the unmerged state, the markers stay
+out=$(cobi apply t1 --resolved 2>&1 || true)
+check '[[ $out == *"conflict markers are still in:"*"  g"* && $(git rev-parse refs/task/proj/t1/applied) == "$before" ]] && git rev-parse -q --verify refs/task/proj/t1/pending >/dev/null' "--resolved refuses a staged file with markers, and names it"
+printf '1mine\n2\n3agent\n4\n5both\n<<<<<<< x\n' > g; git add g; printf '1mine\n2\n3agent\n4\n5both\n' > g
+refused cobi apply t1 --resolved                         # markers in the index only
 printf '1mine\n2\n3agent\n4\n5both\n' > g; git add g
 cobi apply t1 --resolved >/dev/null; git commit -qm mine6
 check '[[ $(cobi apply t1) == *"nothing new"* ]]' "--resolved marks the conflicted work as applied"
@@ -461,6 +470,84 @@ rmdir "$bundle"
 refused rec cobi sync nope
 refused rec cobi sync
 check '[[ ! -e $COBI_STATE/tasks/proj/nope && ! -e $COBI_STATE/tasks/proj/api/cobi-main.bundle ]]' "sync: an unknown task writes nothing"
+# apply and what the host handed the agent: sync records it, apply diffs from it, --agent hands over your branch.
+(cd "$tmp/other" && git pull -q origin main && seq 9 > z && git add z && git commit -qm z && git push -q origin main)
+cobi new cf >/dev/null; CF=$(clone cf); REFCF=refs/task/proj/cf
+sed -i 's/^5$/5agent/' "$CF/z"; git -C "$CF" commit -qam agent5
+(cd "$tmp/other" && sed -i 's/^5$/5main/' z && git commit -qam main5 && git push -q origin main)
+: > "$tmp/rec.log"; FAKE_AGENT=1 rec cobi sync cf >/dev/null
+check '[[ $(git rev-parse $REFCF/synced) == $(git rev-parse origin/main) && $(git rev-parse $REFCF/handed/$(git rev-parse origin/main)) == $(git rev-parse origin/main) ]]' "sync writes down the commit it handed over"
+# The agent merges it the way it was told, and resolves the clash on line 5 its own way.
+git -C "$CF" fetch -q "$CF/cobi-main.bundle" +refs/remotes/origin/main:refs/remotes/host/main
+git -C "$CF" merge -q host/main >/dev/null 2>&1 || { printf '1\n2\n3\n4\n5main+agent\n6\n7\n8\n9\n' > "$CF/z"; git -C "$CF" commit -qam merge; }
+rm -f "$CF/cobi-main.bundle"
+git switch -q -c cfbr origin/main                        # your branch has the newest main already
+check '[[ $(git rev-parse $REFCF/applied) != $(git rev-parse origin/main) ]]' "false conflict: the task's old start is not what you have"
+cobi apply cf >/dev/null
+check '[[ $(git diff --cached --name-only) == z && $(git diff --cached) == *+5main+agent* && $(git diff --cached | grep -c "^[-+][^-+]") == 2 ]]' "apply after sync takes only the agent's work, not main's again (no false conflict)"
+check '[[ $(git rev-parse $REFCF/applied) == $(git rev-parse $REFCF/agent) ]]' "... and counts it as applied"
+git commit -qm cf1
+# Next round: the agent works next to what you took, main moves, the agent merges it, you merge main.
+sed -i 's/^6$/6agent/' "$CF/z"; git -C "$CF" commit -qam agent6
+(cd "$tmp/other" && echo more > h && git add h && git commit -qm h && git push -q origin main)
+: > "$tmp/rec.log"; FAKE_AGENT=1 rec cobi sync cf >/dev/null
+git -C "$CF" fetch -q "$CF/cobi-main.bundle" +refs/remotes/origin/main:refs/remotes/host/main; git -C "$CF" merge -q host/main >/dev/null 2>&1; rm -f "$CF/cobi-main.bundle"
+git merge -q origin/main >/dev/null 2>&1
+cobi apply cf >/dev/null
+check '[[ $(git diff --cached --name-only) == z && $(git diff --cached | grep -c "^[-+][^-+]") == 2 && $(cat z) == *6agent* ]]' "apply after a second sync: what you took before is not offered again"
+git commit -qm cf2
+# A real conflict: nothing changes, both ways are named. Your branch has line 8 its own way, the agent too.
+sed -i 's/^8$/8mine/' z; git commit -qam mine8
+sed -i 's/^8$/8agent/' "$CF/z"; git -C "$CF" commit -qam agent8
+head=$(git rev-parse HEAD); applied=$(git rev-parse $REFCF/applied)
+out=$(cobi apply cf 2>&1 || true)
+check '[[ $out == *"would conflict in:"*"  z"* && $out == *"--agent"* && $out == *"--here"* && $(git rev-parse HEAD) == $head && -z $(git status --porcelain) && $(git rev-parse $REFCF/applied) == $applied ]]' "dry run: a real conflict names the file and changes nothing"
+# --agent: your branch goes to the agent as a bundle, the same way sync does it.
+tree() { find "$CF/.git" -printf '%p %T@ %s\n' | sort; }
+before=$(tree); : > "$tmp/rec.log"; rm -f "$tmp/rec.log.said"
+rc=0; out=$(rec cobi apply cf --agent 2>&1) || rc=$?
+check '[[ $rc != 0 && $out == *"not running"*"cobi apply cf --agent"* && ! -e $tmp/rec.log.said ]]' "--agent: without an agent it still writes the bundle, says how to go on, and tells nobody"
+check '[[ $(git bundle list-heads "$CF/cobi-branch.bundle") == "$(git rev-parse HEAD) HEAD" && $(git rev-parse $REFCF/synced) == $(git rev-parse HEAD) ]]' "--agent: the bundle has your current branch, and is written down as handed over"
+check '[[ $(tree) == "$before" && $(git rev-parse HEAD) == $head && -z $(git status --porcelain) ]]' "--agent: nothing in the clone's .git and nothing of yours was touched"
+: > "$tmp/rec.log"; FAKE_AGENT=1 rec cobi apply cf --agent > "$tmp/out"
+check '[[ $(cat "$tmp/rec.log.said") == *"git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"*"rm /workspace/cobi-branch.bundle"* ]] && grep -q "tmux send-keys.*Enter" "$tmp/rec.log" && grep -q "told the agent" "$tmp/out"' "--agent: tells the agent to merge it and resolve the conflicts"
+# The agent merges your branch and resolves; then apply goes through, with your own commits as handed over.
+git -C "$CF" fetch -q "$CF/cobi-branch.bundle" +HEAD:refs/remotes/host/branch
+git -C "$CF" merge -q host/branch >/dev/null 2>&1 || { sed -i '/^[<=>]\{7\}/d;/^8mine$/d' "$CF/z"; git -C "$CF" commit -qam resolve; }
+rm -f "$CF/cobi-branch.bundle"
+cobi apply cf >/dev/null
+check '[[ $(git rev-parse $REFCF/applied) == $(git rev-parse $REFCF/agent) && $(git diff --cached --name-only) == z && $(cat z) == *8agent* && $(cat z) != *"<<<<"* ]]' "after --agent the apply is clean"
+git commit -qm cf3
+# An untracked file of yours where the agent adds one: it does not apply, and nothing may count as applied.
+echo agent > "$CF/newf"; git -C "$CF" add newf; git -C "$CF" commit -qm newf; echo mine > newf
+applied=$(git rev-parse $REFCF/applied)
+if cobi apply cf >/dev/null 2>"$tmp/err"; then echo "FAIL, not refused: cobi apply cf"; exit 1; fi
+check 'grep -q "^git: newf" "$tmp/err"' "apply that cannot apply shows git's error naming the file in the way"
+check '[[ $(git rev-parse $REFCF/applied) == $applied && -z $(git diff --cached --name-only) && $(cat newf) == mine ]] && ! git rev-parse -q --verify $REFCF/pending >/dev/null' "apply that cannot apply (untracked file in the way) leaves applied and pending alone"
+refused cobi apply cf --resolved
+rm newf; cobi apply cf >/dev/null; git commit -qm cfnew
+refused cobi apply cf --bogus
+refused cobi apply cf --agent --here
+# --here: the markers go into your files, and --resolved checks for them.
+sed -i 's/^9$/9mine/' z; git commit -qam mine9
+sed -i 's/^9$/9agent/' "$CF/z"; git -C "$CF" commit -qam agent9
+refused cobi apply cf --here
+check '[[ -n $(git diff --name-only --diff-filter=U) && $(cat z) == *"<<<<<<<"* ]]' "--here puts the markers into your files"
+git add z; out=$(cobi apply cf --resolved 2>&1 || true)
+check '[[ $out == *"conflict markers are still in:"*"  z"* ]]' "--resolved refuses a staged file with markers"
+printf '1\n2\n3\n4\n5main+agent\n6agent\n7\n8agent\n9both\n' > z; git add z
+cobi apply cf --resolved >/dev/null; git commit -qm cf4
+check '[[ $(cobi apply cf) == *"nothing new"* ]]' "--resolved after the markers are gone marks the work as applied"
+echo x >> "$CF/z"; git -C "$CF" commit -qam x; printf 'Install\n=======\nmore\n' > "$CF/README.rst"; git -C "$CF" add README.rst; git -C "$CF" commit -qm rst2
+sed -i 's/^1$/1mine/' z; git commit -qam m1; sed -i 's/^1$/1agent/' "$CF/z"; git -C "$CF" commit -qam a1
+refused cobi apply cf --here
+printf '1both\n2\n3\n4\n5main+agent\n6agent\n7\n8agent\n9both\nx\n' > z; git add z
+check '[[ $(cobi apply cf --resolved) == *"marked as applied"* ]]' "--resolved ignores a line of ======= that is no conflict marker"
+git commit -qm cf5
+cobi rm cf --force >/dev/null
+check '[[ -z $(git for-each-ref refs/task/proj/cf) ]]' "rm deletes the refs sync and --agent wrote"
+git switch -q feature; git branch -qD cfbr
+
 # The committed contract files: written again on request, and always checked against the same shapes.
 [[ -z ${COBI_FIXTURES:-} ]] || { mkdir -p "$R/tests/contract"; cp "$tmp"/contract/* "$R/tests/contract/"; }
 fx=$R/tests/contract

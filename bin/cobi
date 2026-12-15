@@ -30,7 +30,11 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi try <id> [command]  put the agent's code in your checkout to test it, without accepting it; runs the command
                            there and offers to send a failure to the agent
   cobi apply <id>          stage agent's new changes on your current branch (never commits/pushes)
-  cobi apply <id> --resolved   after fixing conflicts of an apply: mark that work as applied
+                           with conflicts it changes nothing and lists the files, and you choose:
+  cobi apply <id> --agent  hand your current branch to the agent: it merges it and resolves the conflicts,
+                           then cobi apply <id> applies cleanly
+  cobi apply <id> --here   put the conflict markers into your files; fix them, git add, then --resolved
+  cobi apply <id> --resolved   after fixing an --here apply: mark that work as applied (refuses leftover markers)
   cobi rm <id> [--force]   stop the container, delete the clone (refuses if work not applied)
   cobi kill <id>           kill the container at once (the clone stays; cobi start <id> brings the agent back)
   cobi sync <id>           hand the agent the newest origin/main as a git bundle in its clone, and tell it to merge it

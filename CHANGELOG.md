@@ -10,6 +10,9 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 - `events`: task states, the agent's tool calls (logged by a new hook) and security events as a JSON stream, for frontends.
 - `kill <id>`: kills the task's container at once, what `k` in `watch` does; `watch` now calls it.
 - `sync <id>`: gives the agent the newest `origin/main` as a git bundle in its clone and tells it to merge it.
+- `apply` remembers what `sync` handed the agent: when the agent merged `main` and your branch has it too, it takes only the agent's own work instead of offering main's changes again and conflicting with them. `diff` and `try` show the same.
+- `apply` tries first, on a copy of the index. With conflicts it changes nothing, lists the files and offers `--agent` (your branch goes to the agent as a bundle, like `sync`; it merges and resolves, then `apply` is clean) or `--here` (conflict markers in your files, as `apply` used to do).
+- `apply --resolved` refuses while conflict markers are left in the files, staged ones included, and names them. No hook is installed in your repo.
 - `cobi-tui`, a terminal UI in Go (`cmd/cobi-tui`): tasks, live screen, activity, review and audit, with the `watch` actions.
 
 ## 0.2.0 - 2026-12-14

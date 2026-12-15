@@ -10,7 +10,7 @@ over as staged changes and commit it under your own name.
 ![You give a task; an agent writes it in an isolated container, a reviewer and a senior check it; you test it, take it over, commit and push](docs/workflow.svg)
 
 - **No keys in the container.** No SSH agent, no GitHub token, no git remote. The agent cannot push anywhere.
-- **Network allowlist.** Only the Anthropic API and the npm and PyPI registries, until you add more.
+- **Network allowlist.** Only the Anthropic API and the npm, PyPI and Go module registries, until you add more.
 - **Your repo stays yours.** The agent's commits never land on your branches, and cobi never commits or pushes.
 - **Several tasks at once**, side by side in tmux.
 
@@ -52,6 +52,9 @@ cobi doctor
 
 `cobi doctor` checks everything above and prints a fix for whatever is missing. Go on when it says `ready`.
 
+Optional: Go 1.27.5 or newer (for example from [mise](https://mise.jdx.dev)) for the terminal UI, see [TUI](#tui). Without
+it cobi shows a simpler task list. The agents get the same Go, read-only, for Go projects.
+
 Your projects must be directly in `~/workspace` and have an `origin` remote. Other directory:
 `export COBI_PROJECTS=~/code` in your shell's rc file.
 
@@ -92,7 +95,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); `apply` knows what it handed over and does not offer it back as the agent's work; with no agent running the bundle is still written and you are told to run it again after `cobi start` |
 | `cobi kill <id>` | kill the container at once (what `k` in `cobi watch` does); the clone stays, `cobi start <id>` brings the agent back |
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged |
-| `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch |
+| `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
 | `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly |
 | `cobi apply <id> --here` | put the conflict markers into your files and resolve them yourself |
@@ -100,7 +103,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi senior <id>` | run a senior review now |
 | `cobi rm <id> [--force]` | remove the task; refuses while there is work you have not applied |
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, live list with notifications, the whole tmux workspace |
-| `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (both are part of `cobi tmux`) |
+| `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
 | `cobi peek <id>` | for frontends: the agent's current screen as plain text |
 | `cobi events [--since <unix-ts>]` | for frontends: task states, the agent's tool calls and security events, one JSON object a line, until killed |
@@ -156,6 +159,7 @@ review verdict.
 1. When the agent finishes, a hook sends it to the reviewer. It fixes what the reviewer finds, at most 3 rounds.
 2. After the reviewer's "Ship", `cobi watch` starts the senior, who looks at the whole branch and runs the tests. A pane
    next to the agent shows it live.
+   If the agent committed after the reviewer's "Ship", cobi first asks it for a review of those commits.
 3. The senior's notes go to the agent, at most 2 senior reviews per message of yours and 6 per task in all (then only `cobi senior`). Then you are called.
 
 The reviews use your Claude limits too. They are a quality step, not a security control: read the diff yourself.
@@ -171,8 +175,9 @@ settings, hooks, plugins and MCP servers are neither used nor changed.
 
 ## Security
 
-- The host never runs git inside a clone the agent can write to; it only fetches commits from it. Task metadata lives
-  outside the container.
+- The host never runs git inside a clone the agent can write to; it only fetches commits from it. The only thing it puts
+  in there is a git bundle (`cobi sync`, `cobi apply --agent`), made outside and moved in without following links. Task
+  metadata lives outside the container.
 - `cobi try`, and anything you run after `cobi apply`, executes the agent's code **on your machine**. Read `cobi diff` first.
 - Don't open `state/` in an IDE and don't `cd` into it: editors and shell tools may run files the agent wrote.
 - The agent can read its own copy of your Claude login and use your limits. Nothing else of yours is in there.
@@ -207,7 +212,7 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 | Claude thinks forever at 0 tokens | see "Docker on the same machine" |
 | `Login expired` in a container | `/exit`, then `cobi start <id> --resume`: it gets a fresh copy of the host's login |
 | the agent cannot download something | its domain is not on the allowlist, see "Make it yours" |
-| `frozen` in the task list | the container was paused (`coi freeze`, or `auto_pause_on_high = true`): `cobi audit` says why, `coi kill <container>` ends it |
+| `frozen` in the task list | the container was paused (`coi freeze`, or `auto_pause_on_high = true`): `cobi audit` says why, `cobi kill <id>` ends it |
 | the senior never starts | window 1 of `cobi tmux` must be running (it runs the checks, also next to `cobi-tui`); their errors: `state/watch-checks.log` |
 
 ## Update and develop

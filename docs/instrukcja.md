@@ -243,11 +243,11 @@ trwa; uruchamiają go tylko sprawdzenia `cobi watch` (okno 1 z `cobi tmux` ma je
 | Claude w kontenerze pisze `Login expired · Please run /login` | coi kopiuje logowanie z hosta tylko przy starcie kontenera, a token na hoście się odświeżył. Wyjdź z Claude (`/exit`), potem `cobi start <id>`: nowy kontener dostanie świeżą kopię. Nie loguj się w kontenerze. |
 | Claude „myśli” bez końca, 0 tokenów, a na hoście internet działa (raz po restarcie komputera tak, raz nie) | Docker ustawił w firewallu `FORWARD policy drop` i odciął kontenery Incusa. Patrz [Docker i Incus na jednym komputerze](#docker-i-incus-na-jednym-komputerze). |
 | Ustawienia Claude z hosta (advisor, hooki, wtyczki, MCP, `CLAUDE.md`) nie działają w kontenerze | Tak ma być. cobi ma własną konfigurację, patrz [Konfiguracja Claude tylko dla cobi](#konfiguracja-claude-tylko-dla-cobi). |
-| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Ktoś zamroził kontener (`coi freeze`, albo `auto_pause_on_high = true` w `coi/config.toml`). Przyczynę pokaże `cobi audit`. Jeśli to fałszywy alarm: `coi kill <nazwa>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
+| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Ktoś zamroził kontener (`coi freeze`, albo `auto_pause_on_high = true` w `coi/config.toml`). Przyczynę pokaże `cobi audit`. Jeśli to fałszywy alarm: `cobi kill <id>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
 | Agent nie może pobrać pakietu albo strony | Domeny nie ma na allowliście. Sprawdź w `coi audit`, potem dopisz ją do `allowed_domains` w `coi/config.toml` (subdomeny wpisuje się osobno). |
 | Okno agenta zniknęło | Claude się zakończył. Uruchom go ponownie: `cobi start <id>`. |
 | `cobi rm` odmawia | Agent ma commity, których nie przejąłeś: `cobi diff <id>`. Porzucenie ich: `--force`. |
-| Po `coi kill` zostały zablokowane pliki w klonie | coi blokuje chronione pliki (`chattr +i`) na czas pracy kontenera, a twarde ubicie pomija ich odblokowanie. `cobi rm` sam uruchamia wtedy pusty kontener na klonie, który je odblokowuje, i kasuje jeszcze raz. |
+| Po `cobi kill` (albo `coi kill`) zostały zablokowane pliki w klonie | coi blokuje chronione pliki (`chattr +i`) na czas pracy kontenera, a twarde ubicie pomija ich odblokowanie. `cobi rm` sam uruchamia wtedy pusty kontener na klonie, który je odblokowuje, i kasuje jeszcze raz. |
 | `cobi apply` odmawia | Jesteś na `main`/`master`, masz niezacommitowane zmiany albo patch się nie nakłada. Komunikat mówi, które z tych. |
 | Skróty `Ctrl-b` nie działają | Nie jesteś w tmux (`cobi tmux`) albo jesteś w tmux kontenera (`Ctrl-b d`). |
 

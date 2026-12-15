@@ -1,0 +1,12 @@
+{"v":1,"ts":1797271800,"task":"ticketing_app/export-csv","kind":"state","state":"working"}
+{"v":1,"ts":1797271810,"task":"ticketing_app/export-csv","kind":"activity","phase":"pre","tool":"Read","summary":"app/models/ticket.rb","ok":null}
+{"v":1,"ts":1797271811,"task":"ticketing_app/export-csv","kind":"activity","phase":"post","tool":"Read","summary":"app/models/ticket.rb","ok":true}
+this line is not JSON
+{"v":1,"ts":1797271820,"task":"ticketing_app/export-csv","kind":"activity","phase":"pre","tool":"Edit","summary":"app/models/ticket.rb","ok":null}
+{"v":1,"ts":1797271822,"task":"ticketing_app/export-csv","kind":"activity","phase":"post","tool":"Edit","summary":"app/models/ticket.rb","ok":false}
+{"v":1,"ts":1797271830,"task":"ticketing_app/export-csv","kind":"unknown-kind"}
+{"ts":1797271831,"task":"ticketing_app/export-csv","kind":"state","state":"idle"}
+{"v":1,"ts":1797271832,"task":"../../etc","kind":"state","state":"idle"}
+{"v":1,"ts":"soon","task":"ticketing_app/export-csv","kind":"state","state":"idle"}
+{"v":1,"ts":1797271900,"task":"ticketing_app/export-csv","kind":"audit","level":"high","title":"Large container I/O write","description":"434 MB written at 214 MB/s","suspects":["bundle install"],"repeats":4}
+{"v":1,"ts":1797271950,"task":"ticketing_app/export-csv","kind":"activity","phase":"pre","tool":"Bash","summary":"bundle exec rspec spec/exports","ok":null}

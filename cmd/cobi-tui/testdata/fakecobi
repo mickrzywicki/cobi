@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Test double for cobi, tmux, coi and less, chosen by the name it is called with. Only `go test` runs it.
+# Logs "cwd|name args" to $FAKE_LOG.
+name=${0##*/}
+here=$(dirname "$(readlink -f "$0")")
+[[ -z ${FAKE_LOG:-} ]] || echo "$PWD|$name $*" >> "$FAKE_LOG"
+case $name in
+  tmux) [[ ${3:-} != list-windows || -z ${FAKE_WINDOWS:-} ]] || echo "$FAKE_WINDOWS"; exit 0 ;;
+  coi) exit 0 ;;
+  less) cat; exit 0 ;;
+esac
+case ${1:-} in
+  ls) cat "${FAKE_LS:-$here/ls.json}" ;;
+  events) cat "${FAKE_EVENTS:-$here/events.jsonl}"; [[ -z ${FAKE_HOLD:-} ]] || { sleep "$FAKE_HOLD" & echo $! > "$FAKE_PID"; wait; } ;;
+  peek) cat "$here/peek.txt" ;;
+  say) cat > "$FAKE_STDIN" ;;
+  rm) [[ ${3:-} == --force ]] || { echo "cobi: agent has commits you have not applied (cobi diff $2); --force drops them" >&2; exit 1; } ;;
+  diff) echo "== agent commits not applied yet" ;;
+esac

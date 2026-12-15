@@ -71,21 +71,62 @@ cmd_attach() {
   exec coi attach "$NAME"
 }
 
-# Text comes from the arguments, or from stdin (cobi say t1 < review.md).
-# Pasted as one block (bracketed paste) so newlines do not submit half a message; nothing is written into the clone.
-cmd_say() {
-  [[ $# -ge 1 ]] || usage 1
-  project; task_of "$P" "$1"; need_task "$1"; shift
-  local sess="=coi-$NAME:" msg   # coi's tmux session (exact match), its current window
-  # After /exit a shell is left in that window: it would run the text as commands.
-  # </dev/null: incus exec would swallow the message coming on stdin.
-  in_box pgrep -x claude </dev/null >/dev/null 2>&1 || die "the agent is not running: cobi start ${T##*/} --resume"
-  if [[ $# -gt 0 ]]; then msg=$*; else [[ ! -t 0 ]] || die "give text or pipe it: cobi say <id> < file"; msg=$(cat); fi
-  [[ -n ${msg//[[:space:]]/} ]] || die "empty message"
-  printf '%s' "$msg" | in_box tmux load-buffer -b cobi -
+agent_running() {
+  # </dev/null: incus exec would swallow what comes on stdin.
+  in_box pgrep -x claude </dev/null >/dev/null 2>&1
+}
+
+# Types $1 into the agent's prompt and submits it. Pasted as one block (bracketed paste) so newlines do not submit
+# half a message; nothing is written into the clone. Needs a running agent: after /exit a shell is left in that
+# window, and it would run the text as commands.
+tell_agent() {
+  local sess="=coi-$NAME:"   # coi's tmux session (exact match), its current window
+  printf '%s' "$1" | in_box tmux load-buffer -b cobi -
   in_box tmux paste-buffer -p -d -b cobi -t "$sess"
   sleep 0.5   # let Claude take the paste before submitting it
   in_box tmux send-keys -t "$sess" Enter
+}
+
+# Text comes from the arguments, or from stdin (cobi say t1 < review.md).
+cmd_say() {
+  [[ $# -ge 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"; shift
+  local msg
+  agent_running || die "the agent is not running: cobi start ${T##*/} --resume"
+  if [[ $# -gt 0 ]]; then msg=$*; else [[ ! -t 0 ]] || die "give text or pipe it: cobi say <id> < file"; msg=$(cat); fi
+  [[ -n ${msg//[[:space:]]/} ]] || die "empty message"
+  tell_agent "$msg"
+}
+
+# Hands the agent the newest main, the way cmd_new takes it: origin's, which is what is merged, not your local branch.
+# The clone is the agent's: its .git/config and hooks are its own, so the host runs no git there. The only write is one
+# file in the clone's root (never a subfolder: .task could be a symlink). It is made outside first, because git bundle
+# create follows a symlink at its target and would write through a link the agent planted; mv -T renames over the
+# name: a link or a file there is replaced, a directory makes it fail.
+cmd_sync() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  local ref=refs/remotes/origin/$MAIN
+  [[ -d $D && ! -L $D ]] || die "no clone for $P/$1"
+  git -C "$TOP" fetch -q origin || die "cannot fetch origin"
+  git -C "$TOP" rev-parse --verify -q "$ref^{commit}" >/dev/null || die "no origin/$MAIN"
+  [[ $(stat -c %d "$T") == "$(stat -c %d "$D")" ]] || die "the clone is on another file system than $T"   # rename must not copy
+  git -C "$TOP" bundle create -q "$T/cobi-main.bundle" "$ref" || die "cannot write the bundle"
+  mv -fT -- "$T/cobi-main.bundle" "$D/cobi-main.bundle" || { rm -f -- "$T/cobi-main.bundle"; die "cannot write $D/cobi-main.bundle"; }
+  echo "origin/$MAIN ($(git -C "$TOP" rev-parse --short "$ref")) is in the clone as cobi-main.bundle"
+  agent_running || die "the agent is not running: cobi start ${T##*/} --resume, then cobi sync ${T##*/} again"
+  # Another ref than main: coi does not let the agent move its main branch.
+  tell_agent "Merge the newest $MAIN: the host put it into /workspace/cobi-main.bundle. Run: git fetch /workspace/cobi-main.bundle +$ref:refs/remotes/host/$MAIN && git merge host/$MAIN
+Resolve the conflicts, delete the bundle (rm /workspace/cobi-main.bundle: it must not be committed), and run the tests."
+  echo "told the agent to merge it"
+}
+
+# What k in cobi watch does: kill the container at once. The clone stays; cobi start <id> brings the agent back.
+cmd_kill() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  coi_env
+  coi kill --force "$NAME"
 }
 
 cmd_rm() {
@@ -102,7 +143,7 @@ cmd_rm() {
   if [[ -z ${COBI_NO_COI:-} ]]; then
     coi_env
     coi shutdown "$NAME" >/dev/null 2>&1 || true
-    [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: coi kill $NAME"
+    [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
   fi
   # Clone first, meta last: if deleting fails, the task is still there to retry.
   if ! rm -rf -- "$D" 2>/dev/null; then

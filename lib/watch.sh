@@ -41,7 +41,7 @@ notify() {
                  body="Send them: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume, then cobi say ${key#*/} < $T/senior.md"
                  snd=alarm-clock-elapsed; max=2.1 ;;
     senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log"; snd=alarm-clock-elapsed; max=2.1 ;;
-    frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: coi audit. Resume or kill: coi kill $NAME"
+    frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: cobi audit. Kill it: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi kill ${key#*/}"
                  urg=critical; snd=alarm-clock-elapsed; max=2.1; where= ;;
   esac
   [[ -n $where ]] && body+=$'\n→ '"$where"
@@ -144,7 +144,7 @@ watch_kill() {
   watch_pick "kill container of" || return 0
   read -rp "kill $name ($key)? the clone stays, restart with: cobi start ${key#*/}  [y/N] " ans
   [[ $ans == [yY] ]] || return 0
-  coi_env; coi kill --force "$name" || true
+  (cd "$PROJECTS/${key%%/*}" && "$R/bin/cobi" kill "${key#*/}") || true
   sleep 1
 }
 

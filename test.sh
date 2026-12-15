@@ -179,12 +179,6 @@ alert() { printf '{"timestamp":"2026-01-01T10:00:%s.2Z","level":"high","title":"
 { snap 10 "uv sync"; alert 10 400; snap 12 "uv sync"; alert 12 450; snap 14 "npm ci"; alert 14 900; } > "$tmp/home/.coi/audit/$name.jsonl"
 out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 || true)
 check '[[ $out == *"Write 400 MB"*"running: uv sync"*"Write 900 MB"*"running: npm ci"* && $out != *"Write 450"* && $out != *init* ]]' "audit names the suspects, folds a repeat, shows new suspects at once"
-<<<<<<< ours
-printf '{"timestamp":"2026-01-01T10:00:20.1Z","level":"warning","title":"Env scan","description":"bash -c\\n x\\u001b]52;c;eA==\\u0007 %s"}\n' "$(printf 'y%.0s' {1..300})" > "$tmp/home/.coi/audit/$name.jsonl"
-out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 || true)
-out=$(grep -A1 "Env scan" <<< "$out") esc=$'\e'; long=$(awk 'length > 250' <<< "$out")
-check '[[ $out != *"$esc"* && $out == *"bash -c x"* && -z $long ]]' "audit prints event text as one short line, without control characters"
-=======
 esc=$'\e'
 { snap 10 'bash -c x\u001b[31m\ny\u202e'; alert 10 "$(printf 'bash -c x\\u001b]0;pwned\\u0007\\u202e\\n%04000d' 0)"; } > "$tmp/home/.coi/audit/$name.jsonl"
 out=$(HOME=$tmp/home TZ=UTC timeout 2 "$R/bin/cobi" audit 2>&1 | tail -n +2 || true)   # without the colored header
@@ -205,7 +199,6 @@ lost() {
 lost > "$tmp/home/.coi/audit/$name.jsonl"
 out=$(HOME=$tmp/home TZ=UTC COBI_AUDIT_WAIT=1 timeout 3 "$R/bin/cobi" audit 2>&1 || true)
 check '[[ $out == *"Reverse shell detected"*"↳ process (no snapshot of it): nc -e /bin/sh"* ]]' "audit prints an alert whose process snapshot never comes"
->>>>>>> theirs
 # The alert names its process before the snapshot that shows it; Claude Code's wrapper around the command is dropped.
 { snap 30 "uv sync"
   printf '{"timestamp":"2026-01-01T10:00:31.1Z","level":"high","title":"Sigma rule matched","description":"cut…","evidence":{"process":{"pid":8,"command":"cut…"}}}\n'
@@ -411,6 +404,63 @@ kill -9 "$pid"; wait "$pid" 2>/dev/null || true
 for _ in {1..50}; do pgrep -f "$tmp/home/.coi/audit" >/dev/null || break; sleep 0.1; done
 check '! pgrep -f "$tmp/home/.coi/audit" >/dev/null' "events: its tails end with it"
 cobi rm late --force >/dev/null
+# cobi kill and cobi sync, with a coi and an incus that write down what they were asked.
+mkdir -p "$tmp/rec"
+cat > "$tmp/rec/coi" <<'EOF2'
+#!/bin/sh
+echo "coi $* ($(basename "${COI_CONFIG:-unset}"))" >> "$RECLOG"
+EOF2
+cat > "$tmp/rec/incus" <<'EOF2'
+#!/bin/sh
+# `incus exec <box> ... -- <command>`: log the command; pgrep says whether the agent runs (FAKE_AGENT=1).
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
+echo "$*" >> "$RECLOG"
+case $1 in
+  pgrep) [ -n "$FAKE_AGENT" ] ;;
+  tmux) [ "$2" != load-buffer ] || cat > "$RECLOG.said" ;;
+esac
+EOF2
+chmod +x "$tmp/rec/coi" "$tmp/rec/incus"
+rec() { RECLOG=$tmp/rec.log PATH=$tmp/rec:$PATH "$@"; }
+: > "$tmp/rec.log"
+rec cobi kill api
+check '[[ $(cat "$tmp/rec.log") == "coi kill --force $(box api) (coi.toml)" ]]' "kill: coi kill --force on the task's container, with cobi's coi config"
+: > "$tmp/rec.log"
+refused rec cobi kill nope
+refused rec cobi kill
+check '[[ ! -s $tmp/rec.log ]]' "kill: an unknown task kills nothing"
+
+git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
+(cd "$tmp/other" && echo new > g && git add g && git commit -qm "newer main" && git push -q origin main)
+new=$(git -C "$tmp/other" rev-parse HEAD)
+check '[[ $(git rev-parse refs/remotes/origin/main) != $new ]]' "sync: the test starts with origin/main behind"
+bundle=$(clone api)/cobi-main.bundle
+tree() { find "$(clone api)/.git" -printf '%p %T@ %s\n' | sort; }
+before=$(tree); : > "$tmp/rec.log"; rm -f "$tmp/rec.log.said"
+rc=0; out=$(rec cobi sync api 2>&1) || rc=$?
+check '[[ $rc != 0 && $out == *"not running"*"cobi sync api"* && ! -e $tmp/rec.log.said ]]' "sync: without an agent it still writes the bundle, says how to go on, and tells nobody"
+check '[[ $(git bundle list-heads "$bundle") == "$new refs/remotes/origin/main" ]]' "sync: the bundle has origin's main, not your local branch"
+git init -q "$tmp/agentside"
+check 'git -C "$tmp/agentside" fetch -q "$bundle" +refs/remotes/origin/main:refs/remotes/host/main && [[ $(git -C "$tmp/agentside" rev-parse host/main) == $new ]]' "sync: the agent can fetch the bundle into another ref than main"
+check '[[ $(tree) == "$before" ]]' "sync: nothing in the clone's .git was touched"
+: > "$tmp/rec.log"
+FAKE_AGENT=1 rec cobi sync api > "$tmp/out"
+check '[[ $(cat "$tmp/rec.log.said") == *"git fetch /workspace/cobi-main.bundle +refs/remotes/origin/main:refs/remotes/host/main && git merge host/main"*"rm /workspace/cobi-main.bundle"* ]]' "sync: tells the agent how to merge it, with the same mechanism as say"
+check 'grep -q "tmux send-keys.*Enter" "$tmp/rec.log" && grep -q "told the agent" "$tmp/out"' "sync: the message is submitted"
+# A link or a lock the agent planted: the host writes nowhere else.
+echo keep > "$tmp/victim"; ln -sf "$tmp/victim" "$bundle"
+FAKE_AGENT=1 rec cobi sync api >/dev/null
+check '[[ $(cat "$tmp/victim") == keep && ! -L $bundle && $(git bundle list-heads "$bundle") == "$new refs/remotes/origin/main" ]]' "sync: a symlink at the bundle's place is replaced, not followed"
+rm -f "$bundle"; ln "$tmp/victim" "$bundle"
+FAKE_AGENT=1 rec cobi sync api >/dev/null
+check '[[ $(cat "$tmp/victim") == keep && $(git bundle list-heads "$bundle") == "$new refs/remotes/origin/main" ]]' "sync: a hard link at the bundle's place is not written through"
+rm -f "$bundle"; mkdir "$bundle"
+refused rec cobi sync api
+check '[[ -d $bundle && ! -e $COBI_STATE/tasks/proj/api/cobi-main.bundle ]]' "sync: a directory in the way makes it fail and leaves no file behind"
+rmdir "$bundle"
+refused rec cobi sync nope
+refused rec cobi sync
+check '[[ ! -e $COBI_STATE/tasks/proj/nope && ! -e $COBI_STATE/tasks/proj/api/cobi-main.bundle ]]' "sync: an unknown task writes nothing"
 # The committed contract files: written again on request, and always checked against the same shapes.
 [[ -z ${COBI_FIXTURES:-} ]] || { mkdir -p "$R/tests/contract"; cp "$tmp"/contract/* "$R/tests/contract/"; }
 fx=$R/tests/contract

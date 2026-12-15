@@ -2,7 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
-## Unreleased
+## 1.0.0 - 2026-12-15
+
+The agents are watched in a new terminal UI (`cobi-tui`, in Go) on top of a JSON backend in bash; `apply` handles conflicts.
 
 - `tmux`: window 1 is `cobi-tui`, built on the host when missing or older than its sources. Without Go, or when the build fails, it says why in one line and opens `watch` + `audit` as before. The notifications and the senior start run in the same window (`watch --tui`), once, and end with it. `watch` typed by hand is unchanged.
 - `ls --json`: every task and the usage limits as one JSON document, for frontends.
@@ -13,6 +15,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 - `apply` remembers what `sync` handed the agent: when the agent merged `main` and your branch has it too, it takes only the agent's own work instead of offering main's changes again and conflicting with them. `diff` and `try` show the same.
 - `apply` tries first, on a copy of the index. With conflicts it changes nothing, lists the files and offers `--agent` (your branch goes to the agent as a bundle, like `sync`; it merges and resolves, then `apply` is clean) or `--here` (conflict markers in your files, as `apply` used to do).
 - `apply --resolved` refuses while conflict markers are left in the files, staged ones included, and names them. No hook is installed in your repo.
+- Fix: when the agent committed after the reviewer's Ship, the task showed `senior` for ever while no senior review ran (it only reviews a tip the reviewer approved). cobi now asks the agent to review those commits (or notifies you when it is not running), and the next Ship starts the senior.
 - `cobi-tui`, a terminal UI in Go (`cmd/cobi-tui`): tasks, live screen, activity, review and audit, with the `watch` actions.
 
 ## 0.2.0 - 2026-12-14

@@ -14,7 +14,7 @@ case ${1:-} in
   reset)
     case $(printf %s "$in" | jq -r '.prompt // ""' 2>/dev/null) in
       "<agent-message "*|"<task-notification"*) ;;   # a subagent talking, not the user
-      *"Senior review of the whole branch (round "*) rm -f .task/gated ;;
+      *"Senior review of the whole branch (round "*|"Review gate (from cobi): "*) rm -f .task/gated ;;
       *) rm -f .task/gated; : > .task/asked ;;   # from the user: the host counts senior rounds from here
     esac
     exit 0 ;;

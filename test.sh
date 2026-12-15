@@ -173,6 +173,14 @@ echo "x 1" > "$T1/senior"; auto=$(cat "$T1/senior-auto"); echo 6 > "$T1/senior-a
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior stops after SENIOR_AUTO_MAX runs, whatever the agent writes"
 echo "$auto" > "$T1/senior-auto"
 check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* && $(cat "$T1/senior") == "$tip 0" && $(cat "$T1/senior-auto") == $((auto + 1)) ]]' "auto senior runs when due, and is counted"
+old=$tip; echo e >> "$C/f"; git -C "$C" commit -qam unreviewed; tip=$(git -C "$C" rev-parse HEAD)
+echo "x 0" > "$T1/senior"; printf '{"sha":"%s","ship":true}' "$old" > "$C/.task/verdict.json"   # Ship, then one more commit
+due() { T=$T1 D=$C SENIOR_AUTO_MAX=6 SENIOR_ROUNDS=2 bash -c '. "$1/lib/senior.sh"; senior_due' _ "$R"; }
+check 'due' "a Ship on an older commit looks due before the senior checks the tip"
+PATH=$tmp/bin:$PATH cobi senior t1 --auto >/dev/null 2>&1   # no agent here to ask for the review
+check '! due && [[ $(cat "$T1/senior-unreviewed") == "$old" && $(cat "$T1/senior") == "x 0" ]]' "commits after the Ship: not due any more (no endless senior state), no senior run"
+printf '{"sha":"%s","ship":true}' "$tip" > "$C/.task/verdict.json"
+check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* ]]' "the reviewer's Ship on the new tip starts the senior"
 printf '{"sha":"$(id)","ship":true}' > "$C/.task/verdict.json"
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior ignores a malformed verdict"
 cobi apply t1 >/dev/null; git commit -qm mine7

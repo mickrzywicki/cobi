@@ -40,6 +40,9 @@ notify() {
     senior_undelivered) title="⚠ $key: the agent is not running, senior notes not sent"; where=
                  body="Send them: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume, then cobi say ${key#*/} < $T/senior.md"
                  snd=alarm-clock-elapsed; max=2.1 ;;
+    unreviewed)  title="⚠ $key: commits after the reviewer's Ship"; where=
+                 body="The senior review waits for a review of them, and the agent is not running. Start it: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume, then ask it to run the reviewer."
+                 snd=alarm-clock-elapsed; max=2.1 ;;
     senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log"; snd=alarm-clock-elapsed; max=2.1 ;;
     frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: cobi audit. Kill it: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi kill ${key#*/}"
                  urg=critical; snd=alarm-clock-elapsed; max=2.1; where= ;;

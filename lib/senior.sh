@@ -8,7 +8,8 @@ senior_due() {
   [[ ! -d $T/senior.lock ]] && read_verdict || return 1
   (( $(cat "$T/senior-auto" 2>/dev/null || echo 0) < SENIOR_AUTO_MAX )) || return 1
   senior_count
-  [[ $ship == true && $sha != "$last" ]] && (( rounds < SENIOR_ROUNDS ))
+  # senior-unreviewed: this Ship is for an older commit than the agent's tip (cmd_senior --auto found it).
+  [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds < SENIOR_ROUNDS ))
 }
 
 # Sets the caller's sha and ship: the reviewer's last verdict. Agent-controlled, so checked.
@@ -42,7 +43,15 @@ cmd_senior() {
   fetch_agent
   tip=$(git -C "$TOP" rev-parse "$REF/agent")
   if [[ -n $auto ]]; then
-    [[ $(head -c 4096 "$D/.task/verdict.json" | jq -r .sha 2>/dev/null) == "$tip" ]] || return 0
+    verdict=$(head -c 4096 "$D/.task/verdict.json" | jq -r .sha 2>/dev/null)
+    if [[ $verdict != "$tip" ]]; then
+      # The agent committed after the reviewer's Ship: the senior must not see unreviewed work. Remember this
+      # verdict, so it is not due any more (watch would show "senior" for ever), and ask for a review: its Ship starts the senior.
+      echo "$verdict" > "$T/senior-unreviewed"
+      "$R/bin/cobi" say "$1" "Review gate (from cobi): you committed after the reviewer's last Ship (on ${verdict:0:9}; your branch is at ${tip:0:9}), so the senior review cannot start. Run the reviewer subagent on the branch now, fix what is real, and finish as your review gate says." >/dev/null 2>&1 \
+        || notify "$P/$1" unreviewed "$(win_of "$1")"
+      return 0
+    fi
     echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
   fi
   base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"

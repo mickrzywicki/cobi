@@ -18,13 +18,14 @@ cobi tmux        # poza tmux: otwiera (albo wznawia) sesję agentów
 Agenci mają **osobny serwer tmux** (`tmux -L cobi`) z wyglądem z `tmux/tmux.conf`, a Twój zwykły tmux zostaje nietknięty.
 Przy pierwszym uruchomieniu skrypt pobiera wtyczki tmux-sensible i tmux-yank do `state/tmux/`, przypięte do sprawdzonych commitów.
 
-- Okno **1** to `watch`: ponumerowana tabela wszystkich agentów (z nazwą kontenera i numerem okna) oraz powiadomienia z dźwiękiem.
+- Okno **1** to `cobi-tui` ([opis niżej](#tui)): taski, ich ekran na żywo, powiadomienia z dźwiękiem i start seniora. Gdy go nie da się zbudować (brak Go albo błąd budowania), `cobi tmux` mówi dlaczego jedną linią i otwiera okno 1 po staremu, jako `watch`.
+- Stary `watch` (okno 1 bez TUI, albo wpisany ręcznie): ponumerowana tabela wszystkich agentów (z nazwą kontenera i numerem okna) oraz powiadomienia z dźwiękiem.
   - `o`: otwiera okno działającego agenta, który okna nie ma (np. po zamknięciu go albo po restarcie tmux), albo przechodzi do jego okna.
   - `s`: uruchamia agenta od nowa w nowym oknie (`cobi start`). Pyta, czy kontynuować ostatnią rozmowę. Na stan `○ agent gone`, `○ exited` i `○ stopped`.
   - `k`: ubicie kontenera wybranego tasku (pyta o numer i o potwierdzenie). Klon zostaje, więc `cobi start <id>` uruchomi go od nowa.
   - `r`: usunięcie tasku razem z kontenerem i klonem, jak `cobi rm`. Jeśli agent ma nieprzejęte commity, `rm` odmówi, a `watch` osobno zapyta, czy je porzucić (`--force`).
   - `q`: wyjście z `watch`.
-- Pod tabelą w oknie 1 jest **log audytu wszystkich tasków** (`cobi audit`): zdarzenia bezpieczeństwa coi, jedna linia na zdarzenie, `czas  projekt/task  poziom  opis`. Przy ostrzeżeniach i alarmach pod spodem są liczby od coi (np. ile MB zapisu) i procesy agenta działające w tej chwili, także w tle (`↳ running: uv sync --frozen`): podejrzani, bo coi nie mówi, który to był. Ten sam alarm z tymi samymi podejrzanymi pokazuje się najwyżej raz na minutę, z liczbą pominiętych powtórzeń; nowi podejrzani od razu. coi tylko alarmuje, nie zamraża kontenera. Nowe taski dołączają same.
+- Pod tabelą starego `watch` jest **log audytu wszystkich tasków** (`cobi audit`): zdarzenia bezpieczeństwa coi, jedna linia na zdarzenie, `czas  projekt/task  poziom  opis`. Przy ostrzeżeniach i alarmach pod spodem są liczby od coi (np. ile MB zapisu) i procesy agenta działające w tej chwili, także w tle (`↳ running: uv sync --frozen`): podejrzani, bo coi nie mówi, który to był. Ten sam alarm z tymi samymi podejrzanymi pokazuje się najwyżej raz na minutę, z liczbą pominiętych powtórzeń; nowi podejrzani od razu. coi tylko alarmuje, nie zamraża kontenera. Nowe taski dołączają same.
 - Kolejne okna to taski: każdy działający task ma okno `projekt/id` z samym agentem. Gdy kontener zniknie (np. `k` w watch), okno zamyka się samo.
 - Nowy task uruchamiasz w oknie z powłoką (`Ctrl-b c`, potem `cd` do projektu i `cobi new <id>`). Task otwiera swoje okno w tej samej sesji.
 
@@ -62,7 +63,13 @@ agenta od nowa na tym samym klonie. Z `--resume` agent pamięta dotychczasową r
 
 `cobi-tui` to bogatszy ekran z tymi samymi taskami. Pokazuje tylko to, co mówią komendy cobi ([czego oczekuje](tui-contract.md), po angielsku), i uruchamia komendy cobi;
 okna obsługuje przez tmux.
-Nie wysyła jeszcze powiadomień i nie uruchamia seniora, więc `cobi watch` musi dalej działać. Budowanie (Go 1.27.5 lub nowsze):
+`cobi tmux` uruchamia go jako okno 1 zamiast `cobi watch` i `cobi audit`. Sam buduje `bin/cobi-tui`, gdy go nie ma albo jest starszy
+niż `cmd/cobi-tui/*.go`, `go.mod` i `go.sum` (Go 1.27.5 lub nowsze, z `COBI_GOROOT`, z mise albo z `PATH`; bez pobierania toolchaina).
+Bez Go albo gdy budowanie się nie uda, mówi dlaczego jedną linią i otwiera stare panele `watch` + `audit`: cobi działa bez Go.
+
+TUI nie wysyła powiadomień i nie uruchamia seniora. Dlatego okno 1 uruchamia też bez ekranu sprawdzenia z `cobi watch`
+(`cobi watch --tui`), dokładnie raz: kończą się razem z tym oknem. Gdy wyjdziesz z TUI, okno się zamyka, a `cobi tmux` je przywraca. Błędy tych sprawdzeń trafiają do `state/watch-checks.log`.
+Wpisany ręcznie `cobi watch` dalej pokazuje stary ekran. Ręcznie (wtedy bez powiadomień):
 
 ```bash
 cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
@@ -188,7 +195,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 
 - Każdy task ma osobny klon, osobną gałąź `ai/<id>`, osobny kontener i osobne okno.
 - `cobi ls` / `cobi watch` pokazują wszystkie taski ze wszystkich projektów. Stany w `watch`: `● working` pracuje, `⚑ needs you` czeka na zgodę, `✓ your turn` skończył, `◆ senior` trwa review seniora, `! no activity` długo milczy, `■ frozen` zamrożony przez coi, `○ exited` Claude wyszedł, `○ agent gone` kontener wstał po restarcie komputera bez agenta (w `cobi ls`: `gone`), `○ stopped` brak kontenera.
-- Po zamknięciu terminala albo restarcie `cobi tmux` wraca do sesji agentów i otwiera okno dla każdego działającego tasku, a okno `watch` z logiem audytu odtwarza, jeśli go nie ma. Taski bez kontenera uruchamiasz przez `cobi start <id>`.
+- Po zamknięciu terminala albo restarcie `cobi tmux` wraca do sesji agentów i otwiera okno dla każdego działającego tasku, a okno 1 (TUI, a bez Go `watch` z logiem audytu) odtwarza, jeśli go nie ma. Taski bez kontenera uruchamiasz przez `cobi start <id>`.
 - `apply` z dwóch tasków na tę samą gałąź może trafić na konflikt. Postępujesz wtedy jak w sekcji „Konflikt przy `apply`”.
 
 ## Komendy
@@ -210,7 +217,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 | `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
 | `cobi ls` | wszędzie | tabela tasków |
 | `cobi watch` | wszędzie | tabela na żywo, powiadomienia; `o` otwiera okno agenta, `s` uruchamia agenta od nowa, `k` ubija kontener, `r` usuwa task, `q` wychodzi |
-| `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel okna watch) |
+| `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel starego okna watch, bez TUI) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
 | `cobi ls --json` | wszędzie | dla frontendów: wszystkie taski i limity jako jeden dokument JSON |
 | `cobi peek <id>` | projekt | dla frontendów: bieżący ekran agenta jako zwykły tekst |
@@ -222,7 +229,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` kończy się błędem, zosta
 JSON z `ls --json` i `events` to kontrakt w wersji 1, przykłady są w [tests/contract/](../tests/contract/). `events` najpierw
 wysyła stan każdego tasku oraz ostatnie 20 wywołań narzędzi i najnowsze zdarzenia bezpieczeństwa (z `--since`: wszystkie od
 tego czasu). Usunięcie tasku nie daje zdarzenia: widać je w `ls --json`. Stan `senior` znaczy, że przegląd się należy albo
-trwa; uruchamia go tylko `cobi watch`.
+trwa; uruchamiają go tylko sprawdzenia `cobi watch` (okno 1 z `cobi tmux` ma je też obok TUI).
 
 ## Gdy coś nie działa
 

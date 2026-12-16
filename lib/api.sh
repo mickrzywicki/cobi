@@ -61,7 +61,7 @@ cmd_peek() {
 }
 
 # State of cobi events, per task key (proj/id).
-declare -A EV_STATE=() EV_CURSOR=() EV_AUDIT=() EV_SEEN=()
+declare -A EV_STATE=() EV_CURSOR=() EV_AUDIT=() EV_SEEN=() EV_STAMP=()
 
 # The main loop and the audit pipelines share stdout: one writer at a time, so long lines do not interleave.
 emit_lines() {
@@ -85,7 +85,11 @@ activity_tail() {
 }
 
 activity_new() {   # key
-  local out
+  local out stamp
+  # Unchanged since the last round (size, time to the nanosecond, inode): nothing to parse. stat does not follow a link.
+  stamp=$(stat -c '%s %.9Y %i' -- "$D/.task/activity.jsonl" 2>/dev/null) || stamp=''
+  [[ ${EV_STAMP[$1]-x} != "$stamp" ]] || return 0
+  EV_STAMP[$1]=$stamp
   out=$(activity_tail | jq -Rsr --arg task "$1" --argjson cur "${EV_CURSOR[$1]:-null}" \
     --argjson since "${EV_SINCE:-null}" -f "$R/lib/activity.jq") || return 0
   EV_CURSOR[$1]=${out%%$'\n'*}
@@ -120,7 +124,7 @@ event_task() {
 events_forget() {   # key of a task that is gone
   local pid=${EV_AUDIT[$1]:-}
   [[ -z $pid ]] || { pkill -P "$pid"; kill "$pid"; } 2>/dev/null || true
-  unset "EV_STATE[$1]" "EV_CURSOR[$1]" "EV_AUDIT[$1]"
+  unset "EV_STATE[$1]" "EV_CURSOR[$1]" "EV_AUDIT[$1]" "EV_STAMP[$1]"
 }
 
 events_stop() {

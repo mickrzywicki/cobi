@@ -18,9 +18,7 @@ senior_running() { kill -0 "$(cat "$T/senior.lock/pid" 2>/dev/null)" 2>/dev/null
 
 # Sets the caller's sha and ship: the reviewer's last verdict. Agent-controlled, so checked.
 read_verdict() {
-  local f=$D/.task/verdict.json
-  [[ -f $f && ! -L $f ]] || return 1
-  read -r sha ship < <(head -c 4096 "$f" | jq -r '"\(.sha) \(.ship)"' 2>/dev/null) || return 1
+  read -r sha ship < <(agent_read "$D/.task/verdict.json" | jq -r '"\(.sha) \(.ship)"' 2>/dev/null) || return 1
   [[ $sha =~ ^[0-9a-f]{40}$ ]]
 }
 
@@ -28,6 +26,7 @@ read_verdict() {
 # symlink or wait on a fifo, digits only, at most 4.
 read_count() {
   local n=''
+  # shellcheck disable=SC2015  # read fails on a file without a newline: n is checked below
   [[ -f $1 && ! -L $1 ]] && read -r n < <(dd if="$1" iflag=nofollow,nonblock bs=16 count=1 status=none 2>/dev/null) || true
   [[ $n =~ ^[0-9]{1,4}$ ]] || n=0
   echo $((10#$n))
@@ -47,16 +46,17 @@ senior_count() {
 cmd_senior() {
   [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/senior-clone tip base own last='' rounds=0 verdict win runs
+  local auto=${2:-} S=$T/senior-clone tip base own last='' rounds=0 verdict win runs sha='' ship=''
   [[ -z $auto ]] || senior_due || return 0
   mkdir "$T/senior.lock" 2>/dev/null || die "a senior review of $P/$1 is already running"
-  # shellcheck disable=SC2064  # expand now: these are this task's paths
-  trap "rm -rf '$S' '$T/senior.lock'" EXIT
+  # shellcheck disable=SC2064  # expand now: these are this task's paths. SENIOR_OWN: set once coi may run on $S.
+  trap "rm_workspace '$S' \"\${SENIOR_OWN:-}\" || true; rm -rf '$T/senior.lock'" EXIT
   echo $$ > "$T/senior.lock/pid"
   fetch_agent
   tip=$(git -C "$TOP" rev-parse "$REF/agent")
   if [[ -n $auto ]]; then
-    verdict=$(head -c 4096 "$D/.task/verdict.json" | jq -r .sha 2>/dev/null)
+    read_verdict || sha=''
+    verdict=$sha
     if [[ $verdict != "$tip" ]]; then
       # The agent committed after the reviewer's Ship: the senior must not see unreviewed work. Remember this
       # verdict, so it is not due any more (watch would show "senior" for ever), and ask for a review: its Ship starts the senior.
@@ -68,7 +68,8 @@ cmd_senior() {
   fi
   base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
   # Fresh repo from your repo's copy of the agent's commits (fsck'd by fetch_agent): no agent config, no remotes.
-  rm -rf "$S"; git init -q -b "$BRANCH" "$S"
+  rm_workspace "$S" '' || die "cannot delete the last senior review's clone $S (locked files? lsattr -d $S/.git/hooks)"
+  git init -q -b "$BRANCH" "$S"
   git -C "$S" fetch -q --no-tags "$TOP" "$REF/agent:refs/senior/tip"
   git -C "$S" branch -q "$MAIN" "$base"
   git -C "$S" reset -q --hard refs/senior/tip
@@ -80,6 +81,7 @@ cmd_senior() {
     notify "$P/$1" senior_coi "$(win_of "$1")"
     die "no senior review: .coi in $BRANCH (${tip:0:9}) is not the project's own, and coi would read it as config (cobi diff $1)"
   fi
+  SENIOR_OWN=1
   [[ -z $auto ]] || echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
   sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/box/senior-prompt.md" > "$T/senior-prompt.md"
   echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."

@@ -2,8 +2,16 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
-## Unreleased
+## 1.1.0 - 2026-12-16
 
+Each project can have its own image with its language versions, the TUI shows the senior review live, and a hostile agent can no longer stall the host or leave locked clones behind.
+
+- `watch` by hand is now only a plain task table with the checks (notifications, the senior start): the keys `o`, `s`, `k`, `r` are gone. It is the fallback for when `cobi-tui` cannot be built; the commands do the rest.
+- Fix: `rm` deletes a senior review's clone that coi left locked (`chattr +i`) after a killed run. Before, the task vanished from `ls` but its folder and refs stayed, and `new` refused that id. A senior review also cleans up such a clone before it starts.
+- Fix (security): the host reads the agent's status, verdict, limits and commit message files without following a symlink or waiting on a fifo. An agent could swap one in and stall `ls`, `watch`, the TUI and the senior.
+- Fix: coi's config files are written whole and then renamed, so a senior started by watch and a `start` at the same moment cannot leave a broken file.
+- `events` parses an agent's activity log only when it changed, and all task loops ask Incus once per round instead of once per task.
+- `cobi audit` and `events` forget alerts quiet for an hour, so a long-running TUI does not grow without end.
 - `cobi-tui`: a third tab, "senior", shows the last senior review live. The panel switches to it when a review of the selected task starts and back to live 5 seconds after it ends, unless you changed the tab or the task meanwhile.
 - `cobi-tui`: the task list gives each task several lines and wraps long values instead of cutting them. `senior due` and `senior running` are now told apart.
 - `cobi-tui`: `d` shows the diff in color. `diff <id> --color` colors it also into a pipe.

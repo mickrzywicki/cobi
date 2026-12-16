@@ -96,7 +96,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi attach <id>` | open the agent's session in this terminal |
 | `cobi say <id> [text]` | send a message; without text it reads stdin: `cobi say <id> < notes.md` |
 | `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); `apply` knows what it handed over and does not offer it back as the agent's work; with no agent running the bundle is still written and you are told to run it again after `cobi start` |
-| `cobi kill <id>` | kill the container at once (what `k` in `cobi watch` does); the clone stays, `cobi start <id>` brings the agent back |
+| `cobi kill <id>` | kill the container at once (what `k` in `cobi-tui` does); the clone stays, `cobi start <id>` brings the agent back |
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
@@ -105,7 +105,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
 | `cobi senior <id>` | run a senior review now |
 | `cobi rm <id> [--force]` | remove the task; refuses while there is work you have not applied |
-| `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, live list with notifications, the whole tmux workspace |
+| `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
 | `cobi peek <id> [--senior]` | for frontends: the agent's current screen (`--senior`: the last senior review's log) as plain text |
@@ -177,7 +177,7 @@ no toolchain downloads). Without Go, or when the build fails, it says why in one
 
 The TUI does not notify you or start the senior. Window 1 therefore also runs the checks of `cobi watch` without a
 screen (`cobi watch --tui`), exactly once: they end with that window. If you quit the TUI, the window closes;
-`cobi tmux` brings it back. Typed by hand, `cobi watch` still shows the old screen. Build or run the TUI yourself:
+`cobi tmux` brings it back. Typed by hand, `cobi watch` shows a plain task table, refreshed every 5 s, with the same checks: no keys, everything else is a command. Build or run the TUI yourself:
 
 ```bash
 cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui

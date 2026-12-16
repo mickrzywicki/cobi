@@ -77,11 +77,11 @@ read_limits() {
   bt=0
   for f in "$STATE"/tasks/*/*/clone/.task/limits.json; do
     [[ -f $f && ! -L $f ]] || continue
-    ts=$(head -c 4096 "$f" | jq -r '.ts // 0' 2>/dev/null) || continue
+    ts=$(agent_read "$f" | jq -r '.ts // 0' 2>/dev/null) || continue
     [[ $ts =~ ^[0-9]{1,12}$ ]] && (( 10#$ts > bt )) && { bt=$((10#$ts)); best=$f; }
   done
   [[ -n $best ]] || return 0
-  { read -r h; read -r hr; read -r d; } < <(head -c 4096 "$best" | jq -r '.h, .hr, .d' 2>/dev/null) || true
+  { read -r h; read -r hr; read -r d; } < <(agent_read "$best" | jq -r '.h, .hr, .d' 2>/dev/null) || true
 }
 
 cmd_limits() {

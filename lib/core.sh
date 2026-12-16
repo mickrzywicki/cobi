@@ -50,6 +50,7 @@ registries() {
   REG=() MANIFESTS=()
   files=$(git -C "$TOP" ls-tree --name-only "refs/remotes/origin/$MAIN" 2>/dev/null) || return 0
   while read -ra line; do
+    # shellcheck disable=SC2015  # skip the line when either test fails
     [[ ${#line[@]} -gt 1 && ${line[0]} != \#* ]] && grep -qxF -- "${line[0]}" <<< "$files" || continue
     MANIFESTS+=("${line[0]}")
     for d in "${line[@]:1}"; do
@@ -62,8 +63,8 @@ registries() {
 # coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml. Also sets COI_SENIOR_CONFIG and NET_NOTE.
 coi_env() {
   mkdir -p "$STATE"
-  local cfg=$STATE/coi.toml senior=$STATE/coi-senior.toml go name img= add
-  NET_NOTE= REG=() MANIFESTS=()
+  local cfg=$STATE/coi.toml senior=$STATE/coi-senior.toml go name img='' add new
+  NET_NOTE='' REG=() MANIFESTS=()
   go=$(go_root)
   # A project (project() ran; not a P left over from each_task) can have its own image and registries. They get
   # config files of their own, so projects running side by side do not overwrite each other's.
@@ -76,23 +77,32 @@ coi_env() {
     fi
     [[ -z $img && ${#REG[@]} == 0 ]] || cfg=$STATE/coi.$name.toml senior=$STATE/coi-senior.$name.toml
   fi
-  sed "s#@BOX@#$R/box#g" "$R/coi/config.toml" > "$cfg"
+  # Written whole, then renamed: a senior that watch starts may write the same file while you start a task.
+  new=$(mktemp "$cfg.XXXXXX")
+  sed "s#@BOX@#$R/box#g" "$R/coi/config.toml" > "$new"
   if (( ${#REG[@]} )); then
     printf -v add '"%s", ' "${REG[@]}"
-    sed -i "s/^allowed_domains = \[\$/&\n  $add/" "$cfg"
+    sed -i "s/^allowed_domains = \[\$/&\n  $add/" "$new"
     NET_NOTE="network: + ${REG[*]} (${MANIFESTS[*]})"
   fi
   # Go for the agents, read-only: the image has none, and the Go proxy sends toolchain downloads to
   # storage.googleapis.com, which would be a way out. COBI_GOROOT, else the newest Go that mise installed.
-  [[ -n $go && -x $go/bin/go ]] && printf '\n[[mounts.default]]\nhost = "%s"\ncontainer = "/opt/go"\nreadonly = true\n' "$go" >> "$cfg"
-  [[ -z $img ]] || printf '\n[container]\nimage = "%s"\n' "$img" >> "$cfg"
+  [[ -n $go && -x $go/bin/go ]] && printf '\n[[mounts.default]]\nhost = "%s"\ncontainer = "/opt/go"\nreadonly = true\n' "$go" >> "$new"
+  [[ -z $img ]] || printf '\n[container]\nimage = "%s"\n' "$img" >> "$new"
   # Senior review: headless `claude -p` (coi prompt mode needs bypass) in a throwaway container, read-only job.
+  add=$(mktemp "$senior.XXXXXX")
   sed -e 's#^binary = .*#binary = "/opt/task/senior-claude"#' -e 's#^permission_mode = .*#permission_mode = "bypass"#' \
-    "$cfg" > "$senior"
+    "$new" > "$add"
+  mv -f -- "$add" "$senior"
+  mv -f -- "$new" "$cfg"
   export COI_CONFIG=$cfg COI_SENIOR_CONFIG=$senior
 }
 
 # Runs as the container's `code` user (coi default uid 1000), no shell in between.
+# The start of agent-written file $1, at most 4096 bytes. The agent can swap the file at any time: never follow a
+# symlink, never wait on a fifo (nonblocking open and read), fail on anything but a regular file.
+agent_read() { [[ -f $1 && ! -L $1 ]] && dd if="$1" iflag=nofollow,nonblock bs=4096 count=1 status=none 2>/dev/null; }
+
 in_box() { incus exec "$NAME" --user 1000 --group 1000 --env HOME=/home/code -- "$@"; }
 
 container_state() { incus list -f csv -c s "^$1\$" 2>/dev/null | head -n1 || true; }
@@ -100,11 +110,9 @@ container_state() { incus list -f csv -c s "^$1\$" 2>/dev/null | head -n1 || tru
 # Sets ST, TS (time of the last hook, or empty) and BEAT (minutes since it) from the agent-written status file.
 # Agent-controlled: only whitelisted values are shown, never sourced or printed raw.
 read_status() {
-  local f=$D/.task/status.json s ts
+  local s='' ts=''
   ST=- BEAT=- TS=
-  [[ -f $f && ! -L $f ]] || return 0
-  s=$(head -c 4096 "$f" | jq -r '.state // empty' 2>/dev/null) || s=
-  ts=$(head -c 4096 "$f" | jq -r '.ts // empty' 2>/dev/null) || ts=
+  IFS=$'\t' read -r s ts < <(agent_read "$D/.task/status.json" | jq -r '[.state // "-", .ts // "-"] | map(tostring) | @tsv' 2>/dev/null) || true
   case $s in working|needs_input|idle|exited) ST=$s ;; *) ST='?' ;; esac
   # 10#: a leading zero would read as octal, and "08" ends the whole command.
   [[ $ts =~ ^[0-9]{1,12}$ ]] && TS=$((10#$ts)) BEAT=$(( ($(date +%s) - 10#$ts) / 60 ))m
@@ -113,7 +121,11 @@ read_status() {
 
 # Calls "$1" once per task with P, id, T, D, NAME, BRANCH, ST, BEAT, CS set.
 each_task() {
-  local t up
+  local t up n s
+  local -A cs=()
+  # All containers at once: one incus call a round, not one per task.
+  while read -r n s up; do cs[$n]="$s $up"; done < <(incus list -f json 2>/dev/null |
+    jq -r '.[] | "\(.name) \(.status | ascii_upcase) \(try (.last_used_at | sub("\\.[0-9]+"; "") | fromdateiso8601) catch 0)"' 2>/dev/null)
   for t in "$STATE"/tasks/*/*/meta; do
     [[ -f $t ]] || continue
     t=${t%/meta}
@@ -121,10 +133,7 @@ each_task() {
     task_of "$P" "$(basename "$t")"
     read_status
     [[ -d $T/senior.lock ]] && ST=senior
-    CS=- up=0
-    read -r CS up < <(incus list -f json "^$NAME\$" 2>/dev/null |
-      jq -r '.[0] // empty | "\(.status | ascii_upcase) \(.last_used_at | sub("\\.[0-9]+"; "") | fromdateiso8601)"' 2>/dev/null) || true
-    CS=${CS:--}
+    read -r CS up <<< "${cs[$NAME]:-- 0}"
     # Claude does not survive a container restart (host reboot), and nothing starts it again: a hook state from
     # before the last start is stale. last_used_at changes only on start, not on exec.
     [[ $CS == RUNNING && -n $TS && ${up:-0} -gt $TS ]] && ST=gone

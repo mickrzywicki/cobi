@@ -144,7 +144,7 @@ try_report() {
 propose_msg() {
   local f=$D/.task/commit-msg msg='' clean='gsub("[^\\P{C}\\n\\t]"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")'
   if [[ -f $f && ! -L $f && $(git -C "$TOP" rev-parse "$REF/applied") == "$(git -C "$TOP" merge-base "$1" "refs/remotes/origin/$MAIN")" ]]; then
-    msg=$(head -c 4096 "$f" | jq -Rrs "$clean") || msg=''
+    msg=$(agent_read "$f" | jq -Rrs "$clean") || msg=''
   fi
   [[ -n $msg ]] || msg=$(git -C "$TOP" log --reverse --format=%B "$REF/applied..$1" | jq -Rrs ".[:4096] | $clean")
   printf '%s\n' "$msg" > "$(git -C "$TOP" rev-parse --path-format=absolute --git-path MERGE_MSG)"
@@ -166,7 +166,7 @@ cmd_apply() {
     bad=$({ git -C "$TOP" diff --name-only -z HEAD | xargs -0 -r git --literal-pathspecs -C "$TOP" grep -lIE --cached -e '^(<<<<<<<|>>>>>>>)( |$)' -- || true
             git -C "$TOP" diff --name-only -z HEAD | xargs -0 -r git --literal-pathspecs -C "$TOP" grep -lIE -e '^(<<<<<<<|>>>>>>>)( |$)' -- || true; } 2>/dev/null | sort -u)
     [[ -z $bad ]] || die "conflict markers are still in:
-$(sed 's/^/  /' <<< "$bad")
+  ${bad//$'\n'/$'\n  '}
 remove them, git add, then cobi apply $1 --resolved again"
     propose_msg "$tip"
     git -C "$TOP" update-ref "$REF/applied" "$tip"
@@ -199,7 +199,7 @@ Keep what both sides changed, delete the bundle (rm /workspace/cobi-branch.bundl
   risky "$base" "$tip"
   if [[ $mode != --here ]] && files=$(apply_conflicts "$base" "$tip"); then
     die "applying $P/$1 to '$cur' would conflict in:
-$(sed 's/^/  /' <<< "$files")
+  ${files//$'\n'/$'\n  '}
 nothing was changed. Choose:
   cobi apply $1 --agent   the agent merges your branch into its work and resolves the conflicts; then cobi apply $1 applies cleanly
   cobi apply $1 --here    the conflict markers go into your files; fix them, git add, then cobi apply $1 --resolved"

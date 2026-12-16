@@ -116,7 +116,7 @@ Bez Go albo gdy budowanie się nie uda, mówi dlaczego jedną linią i otwiera s
 
 TUI nie wysyła powiadomień i nie uruchamia seniora. Dlatego okno 1 uruchamia też bez ekranu sprawdzenia z `cobi watch`
 (`cobi watch --tui`), dokładnie raz: kończą się razem z tym oknem. Gdy wyjdziesz z TUI, okno się zamyka, a `cobi tmux` je przywraca. Błędy tych sprawdzeń trafiają do `state/watch-checks.log`.
-Wpisany ręcznie `cobi watch` dalej pokazuje stary ekran. Ręcznie (wtedy bez powiadomień):
+Wpisany ręcznie `cobi watch` pokazuje prostą tabelę tasków, odświeżaną co 5 s, z tymi samymi sprawdzeniami: bez klawiszy, resztę robisz komendami. Ręcznie (wtedy bez powiadomień):
 
 ```bash
 cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
@@ -258,7 +258,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 ## Kilka tasków naraz
 
 - Każdy task ma osobny klon, osobną gałąź `ai/<id>`, osobny kontener i osobne okno.
-- `cobi ls` / `cobi watch` pokazują wszystkie taski ze wszystkich projektów. Stany w `watch`: `● working` pracuje, `⚑ needs you` czeka na zgodę, `✓ your turn` skończył, `◆ senior` trwa review seniora, `! no activity` długo milczy, `■ frozen` zamrożony przez coi, `○ exited` Claude wyszedł, `○ agent gone` kontener wstał po restarcie komputera bez agenta (w `cobi ls`: `gone`), `○ stopped` brak kontenera.
+- `cobi ls`, `cobi watch` i `cobi-tui` pokazują wszystkie taski ze wszystkich projektów. Stany: `working` pracuje, `needs_input` czeka na zgodę, `idle` skończył, `senior` review seniora należy się albo trwa, `stale` długo milczy, `frozen` zamrożony przez coi, `exited` Claude wyszedł, `gone` kontener wstał po restarcie komputera bez agenta, `stopped` brak kontenera.
 - Po zamknięciu terminala albo restarcie `cobi tmux` wraca do sesji agentów i otwiera okno dla każdego działającego tasku, a okno 1 (TUI, a bez Go `watch` z logiem audytu) odtwarza, jeśli go nie ma. Taski bez kontenera uruchamiasz przez `cobi start <id>`.
 - `apply` z dwóch tasków na tę samą gałąź może trafić na konflikt. Postępujesz wtedy jak w sekcji „Konflikt przy `apply`”.
 
@@ -282,7 +282,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi senior <id>` | projekt | przegląd seniora teraz (świeży kontener i klon); uwagi idą do agenta |
 | `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
 | `cobi ls` | wszędzie | tabela tasków |
-| `cobi watch` | wszędzie | tabela na żywo, powiadomienia; `o` otwiera okno agenta, `s` uruchamia agenta od nowa, `k` ubija kontener, `r` usuwa task, `q` wychodzi |
+| `cobi watch` | wszędzie | awaryjnie, gdy `cobi-tui` się nie zbuduje: prosta tabela na żywo i powiadomienia, bez klawiszy (`Ctrl-C` kończy) |
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel starego okna watch, bez TUI) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
 | `cobi ls --json` | wszędzie | dla frontendów: wszystkie taski i limity jako jeden dokument JSON |

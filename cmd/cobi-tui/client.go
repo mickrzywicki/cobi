@@ -293,7 +293,7 @@ func selectWindow(index int) (string, error) {
 	return output(tmux("select-window", "-t", fmt.Sprintf("agents:%d", index)))
 }
 
-// openWindow does what `o` in `cobi watch` does: go to the task's window, or make one that attaches
+// openWindow does what `o` does: go to the task's window, or make one that attaches
 // to its running agent. The window runs `cobi attach`, which gives coi the config that cobi wants.
 func (c *client) openWindow(t task) (string, error) {
 	dir, err := c.dir(t)

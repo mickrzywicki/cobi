@@ -53,12 +53,13 @@ image_refresh() {
   fi
   image_current "$img" 2>/dev/null && return 0   # cobi build says why, if the files are refused
   echo "versions changed: building $img, ~a few minutes"
-  IF_STALE=1 cmd_build   # two starts at once build once
+  IF_STALE=1 build_image   # two starts at once build once
 }
 
+cmd_build() { [[ $# -eq 0 ]] || usage 1; build_image; }
+
 # Builds cobi-<project>. --force, because coi skips an image that exists.
-cmd_build() {
-  [[ $# -eq 0 ]] || usage 1
+build_image() {
   project
   have_tomllib || die "cobi build needs python3 3.11 or newer (tomllib)"
   git -C "$TOP" fetch -q origin

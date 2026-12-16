@@ -38,11 +38,23 @@ coi_files_ok() {
     < <(git -C "$TOP" ls-tree -r -z --name-only "$base" -- .coi)
 }
 
-# The agent's clone. No .coi there nor in main: nothing to compare, and the agent's branch is not needed.
+# The agent's clone, or $1. No .coi there nor in main: nothing to compare, and the agent's branch is not needed.
 clone_coi_ok() {
-  local base
-  [[ -e $D/.coi || -L $D/.coi ]] || git -C "$TOP" rev-parse -q --verify "refs/remotes/origin/$MAIN:.coi" >/dev/null || return 0
-  fetch_agent 2>/dev/null && base=$(coi_base) && coi_files_ok "$D" "$base"
+  local dir=${1:-$D} base
+  [[ -e $dir/.coi || -L $dir/.coi ]] || git -C "$TOP" rev-parse -q --verify "refs/remotes/origin/$MAIN:.coi" >/dev/null || return 0
+  fetch_agent 2>/dev/null && base=$(coi_base) && coi_files_ok "$dir" "$base"
+}
+
+# Deletes $1, a workspace coi ran on. coi locks protected paths in it (chattr +i) while a container runs, and a forced
+# kill or a crash skips the unlock: then a no-op run on it makes coi lock and unlock them again. Not when it has a .coi
+# that is not known to be the project's own ($2 empty): coi would read it as config.
+rm_workspace() {
+  local dir=$1 own=$2
+  [[ -e $dir || -L $dir ]] || return 0
+  rm -rf -- "$dir" 2>/dev/null && return 0
+  [[ -n ${COBI_NO_COI:-} ]] || [[ -z $own && ( -e $dir/.coi || -L $dir/.coi ) ]] \
+    || { [[ -n ${COI_CONFIG:-} ]] || coi_env; coi run -w "$dir" -- true >/dev/null 2>&1; } || true
+  rm -rf -- "$dir"
 }
 
 start_session() {
@@ -183,7 +195,7 @@ cmd_sync() {
 Resolve the conflicts, delete the bundle (rm /workspace/cobi-main.bundle: it must not be committed), and run the tests."
 }
 
-# What k in cobi watch does: kill the container at once. The clone stays; cobi start <id> brings the agent back.
+# What k in cobi-tui does: kill the container at once. The clone stays; cobi start <id> brings the agent back.
 cmd_kill() {
   [[ $# -eq 1 ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
@@ -207,21 +219,17 @@ cmd_rm() {
     coi shutdown "$NAME" >/dev/null 2>&1 || true
     [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
   fi
-  # Clone first, meta last: if deleting fails, the task is still there to retry.
-  local own=''
-  ! clone_coi_ok || own=1   # asked while the clone is whole
-  if ! rm -rf -- "$D" 2>/dev/null; then
-    # coi locks protected paths (chattr +i) while a container runs; a forced kill skips the unlock.
-    # A no-op run on the clone makes coi lock and unlock them again.
-    # Not with a .coi of the agent's that survived the delete: coi would read it.
-    [[ -n ${COBI_NO_COI:-} ]] || [[ -z $own && ( -e $D/.coi || -L $D/.coi ) ]] \
-      || coi run -w "$D" -- true >/dev/null 2>&1 || true
-    rm -rf -- "$D" || die "could not delete $D (locked files? lsattr -d $D/.git/hooks)"
-  fi
-  rm -rf -- "$T"
+  # Clones first, refs next, meta last: if deleting fails, the task is still there to retry.
+  local own='' sown=''
+  ! clone_coi_ok || own=1   # asked while the clone is whole: the check fetches from it
+  ! clone_coi_ok "$T/senior-clone" || sown=1
+  # The senior's first: while the agent's clone is there, a retry can still check it.
+  rm_workspace "$T/senior-clone" "$sown" || die "could not delete $T/senior-clone (locked files? lsattr -d $T/senior-clone/.git/hooks)"
+  rm_workspace "$D" "$own" || die "could not delete $D (locked files? lsattr -d $D/.git/hooks)"
   git -C "$TOP" update-ref -d "$REF/agent" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/applied" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
   git -C "$TOP" for-each-ref --format='delete %(refname)' "$REF/synced" "$REF/handed" | git -C "$TOP" update-ref --stdin
+  rm -rf -- "$T"
   echo "removed $P/$1 (uncommitted work in the clone, if any, is gone)"
 }

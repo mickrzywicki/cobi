@@ -41,6 +41,9 @@ def emit($e): ($e.timestamp | stamp) as $t
   | who($e; .ps; .gone) as $w | ($e.title + "|" + ($w | join("|"))) as $k
   | if $s - (.last[$k] // -999) < 60 then .skipped[$k] += 1
     else .last[$k] = $s | .skipped[$k] as $n | .skipped[$k] = 0
+      # The process runs as long as the TUI: forget alerts quiet for an hour (or from before midnight).
+      | .last |= with_entries(select($s - .value | . >= 0 and . <= 3600))
+      | .last as $kept | .skipped |= with_entries(select(.key as $key | $kept | has($key)))
       | .out += [if $ARGS.named.fmt == "json" then object($e; $w; $n // 0) else "\($t)  \($l)  \($e.level | clean(20))  \($e.title | clean(100))"
           + (if ($n // 0) > 0 then "  (+\($n) more since the last one)" else "" end)
           + if $e.level == "info" then "" else

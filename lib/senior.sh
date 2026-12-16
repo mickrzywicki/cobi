@@ -8,7 +8,8 @@ senior_due() {
   [[ ! -d $T/senior.lock ]] && read_verdict || return 1
   (( $(cat "$T/senior-auto" 2>/dev/null || echo 0) < SENIOR_AUTO_MAX )) || return 1
   senior_count
-  # senior-unreviewed: this Ship is for an older commit than the agent's tip (cmd_senior --auto found it).
+  # senior-unreviewed: cmd_senior could not review this Ship: it is for an older commit than the agent's tip (--auto
+  # found that), or the commit changes .coi/.
   [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds < SENIOR_ROUNDS ))
 }
 
@@ -34,7 +35,7 @@ senior_count() {
 cmd_senior() {
   [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/senior-clone tip base last='' rounds=0 verdict win
+  local auto=${2:-} S=$T/senior-clone tip base own last='' rounds=0 verdict win
   [[ -z $auto ]] || senior_due || return 0
   mkdir "$T/senior.lock" 2>/dev/null || die "a senior review of $P/$1 is already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths
@@ -52,7 +53,6 @@ cmd_senior() {
         || notify "$P/$1" unreviewed "$(win_of "$1")"
       return 0
     fi
-    echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
   fi
   base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
   # Fresh repo from your repo's copy of the agent's commits (fsck'd by fetch_agent): no agent config, no remotes.
@@ -61,6 +61,14 @@ cmd_senior() {
   git -C "$S" branch -q "$MAIN" "$base"
   git -C "$S" reset -q --hard refs/senior/tip
   git -C "$S" update-ref -d refs/senior/tip
+  # coi would read the agent's committed .coi/ as config of this workspace. Checked on disk, after the checkout: a
+  # .gitattributes of the agent's can change what gets written.
+  if ! { own=$(coi_base) && coi_files_ok "$S" "$own"; }; then
+    echo "$tip" > "$T/senior-unreviewed"   # not due again for this commit
+    notify "$P/$1" senior_coi "$(win_of "$1")"
+    die "no senior review: .coi in $BRANCH (${tip:0:9}) is not the project's own, and coi would read it as config (cobi diff $1)"
+  fi
+  [[ -z $auto ]] || echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
   sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/box/senior-prompt.md" > "$T/senior-prompt.md"
   echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."
   if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$STATE/coi-senior.toml; fi

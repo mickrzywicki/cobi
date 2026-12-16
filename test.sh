@@ -447,6 +447,78 @@ refused rec cobi kill nope
 refused rec cobi kill
 check '[[ ! -s $tmp/rec.log ]]' "kill: an unknown task kills nothing"
 
+# .coi/ is coi's config: the agent must not get its own one in front of coi, in its clone or in the senior's.
+cfg() { mkdir -p "$1/.coi"; printf '[monitoring]\nenabled = false\n' > "$1/.coi/config.toml"; }
+start() { : > "$tmp/rec.log"; rc=0; out=$(TMUX='' COBI_NO_COI='' rec cobi start "$1" 2>&1) || rc=$?; }
+no_start() {
+  start "$1"; local c; c=$(clone "$1")
+  check '[[ $rc != 0 && $out == *"$c/.coi is not"* ]] && ! grep -q "^coi shell\|^coi run" "$tmp/rec.log"' "$2"
+}
+starts() { start "$1"; local c; c=$(clone "$1"); check '[[ $rc == 0 ]] && grep -q "^coi shell -w $c " "$tmp/rec.log"' "$2"; }
+senior() { rc=0; out=$(PATH=$tmp/bin:$PATH cobi senior "$1" 2>&1) || rc=$?; }
+no_senior() {
+  local id=$1 t=$COBI_STATE/tasks/proj/$1
+  rm -f "$t/senior.jsonl"; senior "$id"
+  check '[[ $rc != 0 && $out == *"no senior review: .coi in ai/$id"* && ! -e $t/senior.jsonl && $(cat "$t/senior-unreviewed") == $(git -C "$t/clone" rev-parse HEAD) ]]' "$2"
+}
+cobi new coi >/dev/null; CO=$(clone coi)
+starts coi "start: a project without .coi starts"
+cfg "$CO"; no_start coi "start refuses a clone with .coi/config.toml"
+rm -r "$CO/.coi"; cfg "$tmp/evil"; ln -s "$tmp/evil/.coi" "$CO/.coi"; no_start coi "start refuses .coi as a symlink"
+rm "$CO/.coi"; : > "$CO/.coi"; no_start coi "start refuses .coi as a file"
+rm "$CO/.coi"; mkdir "$CO/.coi"; no_start coi "start refuses an empty .coi folder"
+rmdir "$CO/.coi"; cfg "$CO"; git -C "$CO" add .coi; git -C "$CO" commit -qm coi
+no_senior coi "senior refuses a committed .coi"
+check '[[ $(cobi diff coi) == *"review carefully"*".coi/config.toml"* ]]' "diff flags .coi as risky"
+chmod a-w "$CO/.coi"; : > "$tmp/rec.log"   # survives the delete, like a locked file
+COBI_NO_COI='' refused rec cobi rm coi --force
+check '! grep -q "^coi run" "$tmp/rec.log"' "rm does not run coi on a clone with the agent's .coi"
+chmod u+w "$CO/.coi"; cobi rm coi --force >/dev/null
+check '! grep -rqE "COI_TRUST|coi +trust" "$R/bin" "$R/lib" "$R/box" "$R/coi" "$R/tmux"' "cobi never trusts a project config"
+# A project with its own .coi on main: the same files pass, anything else does not.
+git clone -q "$tmp/origin.git" "$tmp/own" 2>/dev/null
+(cd "$tmp/own" && cfg . && git add .coi && git commit -qm coi && git push -q origin main)
+git fetch -q origin
+cobi new own >/dev/null; OW=$(clone own)
+starts own "start: the project's own .coi, unchanged, starts"
+echo a >> "$OW/f"; git -C "$OW" commit -qam work
+senior own; check '[[ $rc == 0 && $out == *LGTM* ]]' "senior: the project's own .coi is reviewed"
+echo '# more' >> "$OW/.coi/config.toml"; no_start own "start refuses a changed .coi"
+git -C "$OW" commit -qam coi2; no_senior own "senior refuses a changed committed .coi"
+git -C "$OW" reset -q --hard HEAD~1
+mkdir -p "$OW/.coi/profiles/p"; : > "$OW/.coi/profiles/p/config.toml"; no_start own "start refuses an added profile"
+chmod 111 "$OW/.coi/profiles"; no_start own "start refuses a directory it cannot list"
+chmod 755 "$OW/.coi/profiles"; rm "$OW/.coi/profiles/p/config.toml"; no_start own "start refuses an added empty profile folder"
+rm -r "$OW/.coi/profiles"
+rm "$OW/.coi/config.toml"; no_start own "start refuses a deleted .coi file"
+git -C "$OW" checkout -q .coi
+# A newer .coi on main, merged by the agent, is the project's own too.
+(cd "$tmp/own" && echo '# new' >> .coi/config.toml && git commit -qam coi3 && git push -q origin main)
+git fetch -q origin
+starts own "start: main changed .coi, the clone has the one of its base"
+git -C "$OW" fetch -q "$COBI_PROJECTS/proj" refs/remotes/origin/main; git -C "$OW" merge -q --no-edit FETCH_HEAD
+starts own "start: after the agent merged it, the new .coi"
+# The agent resets its branch to an older main: that .coi is not the task's.
+cobi new rw >/dev/null; RW=$(clone rw)
+git -C "$RW" reset -q --hard HEAD~1
+no_start rw "start refuses the older .coi of a branch reset to an old main"
+echo c >> "$RW/f"; git -C "$RW" commit -qam work
+no_senior rw "senior refuses it too"
+# The agent's .gitattributes changes what the senior's checkout writes, with the committed .coi untouched.
+git -C "$RW" reset -q --hard main
+echo '.coi/** text eol=crlf' > "$RW/.gitattributes"; git -C "$RW" add .gitattributes; git -C "$RW" commit -qm attr
+no_senior rw "senior refuses .coi bytes changed by .gitattributes"
+cobi rm rw --force >/dev/null
+# A link in the project's own .coi could point at a file the agent changes.
+(cd "$tmp/own" && ln -s ../f .coi/link && git add .coi && git commit -qm link && git push -q origin main)
+git fetch -q origin
+cobi new ln >/dev/null
+no_start ln "start refuses a symlink inside .coi, also the project's own"
+echo b >> "$(clone ln)/f"; git -C "$(clone ln)" commit -qam work
+no_senior ln "senior refuses a symlink inside .coi"
+cobi rm own --force >/dev/null; cobi rm ln --force >/dev/null
+(cd "$tmp/own" && git rm -qr .coi && git commit -qm nocoi && git push -q origin main)
+
 git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
 (cd "$tmp/other" && echo new > g && git add g && git commit -qm "newer main" && git push -q origin main)
 new=$(git -C "$tmp/other" rev-parse HEAD)

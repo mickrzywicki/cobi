@@ -139,6 +139,8 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
 
 To kontrola jakości, nie zabezpieczenie: Twój przegląd przez `cobi diff` zostaje obowiązkowy.
 
+**`.coi/` w klonie agenta.** coi czyta `.coi/` z katalogu roboczego jako konfigurację projektu i część ustawień (obraz, limity, monitoring) stosuje bez `coi trust`. Dlatego `cobi start` i senior odmawiają, gdy `.coi/` różni się od tego z `main` w miejscu, od którego wychodzi praca agenta (gdy projekt nie ma `.coi/`, każde jest odrzucane). Przy `start` wystarczy przywrócić albo usunąć wskazany katalog; o odmowie seniora dostajesz powiadomienie „no senior review, .coi changed”. `cobi diff` i `apply` oznaczają `.coi/` jako ryzykowne.
+
 ## Testowanie u siebie przed akceptacją
 
 ```bash

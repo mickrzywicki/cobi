@@ -2,8 +2,53 @@
 # shellcheck disable=SC2015  # "A && B || die" is meant: die when A or B fails
 # The agent session: new, start, attach, say, rm.
 
+# coi reads .coi/ in the workspace as project config, and part of it applies even untrusted (image, limits,
+# monitoring). So before coi runs on a clone, its .coi must be the project's own: the same files and folders as in
+# origin/$MAIN at the task's base, or none like there.
+
+# The commit of origin/$MAIN whose .coi the agent's work may have: the newest one in its branch, but never one older
+# than what you have from it ($REF/applied, at first the task's start). The agent can reset its branch to an old main.
+coi_base() {
+  local floor base
+  floor=$(git -C "$TOP" merge-base "$REF/applied" "refs/remotes/origin/$MAIN") \
+    && base=$(git -C "$TOP" merge-base "$REF/agent" "refs/remotes/origin/$MAIN") || return 1
+  git -C "$TOP" merge-base --is-ancestor "$floor" "$base" || base=$floor
+  echo "$base"
+}
+
+# True when $1/.coi is exactly the .coi of commit $2. Read from disk, no git runs in $1. A symlink never passes.
+coi_files_ok() {
+  local dir=$1 base=$2 c=$1/.coi f rel want
+  if [[ -e $c || -L $c ]]; then
+    [[ -d $c && ! -L $c ]] || return 1
+    # -r, -x: find skips what it cannot list, while coi could still open a file in there by name.
+    while IFS= read -r -d '' f; do
+      rel=${f#"$dir/"}
+      [[ ! -L $f && -r $f ]] || return 1
+      if [[ -d $f ]]; then
+        [[ -x $f && $(git -C "$TOP" cat-file -t "$base:$rel" 2>/dev/null) == tree ]] || return 1
+        continue
+      fi
+      [[ -f $f ]] && (( $(stat -c %s -- "$f") <= 65536 )) || return 1
+      want=$(git -C "$TOP" rev-parse -q --verify "$base:$rel") \
+        && [[ $want == "$(git -C "$TOP" hash-object --no-filters -- "$f")" ]] || return 1
+    done < <(find -P "$c" -print0)
+  fi
+  while IFS= read -r -d '' f; do [[ -f $dir/$f ]] || return 1; done \
+    < <(git -C "$TOP" ls-tree -r -z --name-only "$base" -- .coi)
+}
+
+# The agent's clone. No .coi there nor in main: nothing to compare, and the agent's branch is not needed.
+clone_coi_ok() {
+  local base
+  [[ -e $D/.coi || -L $D/.coi ]] || git -C "$TOP" rev-parse -q --verify "refs/remotes/origin/$MAIN:.coi" >/dev/null || return 0
+  fetch_agent 2>/dev/null && base=$(coi_base) && coi_files_ok "$D" "$base"
+}
+
 start_session() {
   [[ -z ${COBI_NO_COI:-} ]] || return 0
+  clone_coi_ok || die "not starting coi: $D/.coi is not the project's own, and coi would read it as config.
+Make it the same as in origin/$MAIN again (delete it if the project has none), then: cobi start ${T##*/}"
   rm -f -- "$D/.task/status.json"   # stale state from the previous session
   coi_env
   hide_inner_status
@@ -61,6 +106,8 @@ cmd_start() {
       for _ in {1..60}; do [[ -n $(container_state "$NAME") ]] || break; sleep 1; done
     fi
     coi shutdown "$NAME" >/dev/null 2>&1 || true   # container left behind after Claude exited; the clone stays
+    # Nothing may write to the clone between the .coi check and coi's start.
+    [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
   fi
   start_session "$@"
 }
@@ -158,10 +205,14 @@ cmd_rm() {
     [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
   fi
   # Clone first, meta last: if deleting fails, the task is still there to retry.
+  local own=''
+  ! clone_coi_ok || own=1   # asked while the clone is whole
   if ! rm -rf -- "$D" 2>/dev/null; then
     # coi locks protected paths (chattr +i) while a container runs; a forced kill skips the unlock.
     # A no-op run on the clone makes coi lock and unlock them again.
-    [[ -n ${COBI_NO_COI:-} ]] || coi run -w "$D" -- true >/dev/null 2>&1 || true
+    # Not with a .coi of the agent's that survived the delete: coi would read it.
+    [[ -n ${COBI_NO_COI:-} ]] || [[ -z $own && ( -e $D/.coi || -L $D/.coi ) ]] \
+      || coi run -w "$D" -- true >/dev/null 2>&1 || true
     rm -rf -- "$D" || die "could not delete $D (locked files? lsattr -d $D/.git/hooks)"
   fi
   rm -rf -- "$T"

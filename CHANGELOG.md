@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
+## Unreleased
+
+- Security: an agent can no longer change coi's config through its clone. `start` and the senior review refuse a `.coi/` that is not the project's own (same as in `main` at the task's base; any at all when the project has none), the senior with a notification. `diff`, `try` and `apply` flag `.coi/`.
+
 ## 1.0.0 - 2026-12-15
 
 The agents are watched in a new terminal UI (`cobi-tui`, in Go) on top of a JSON backend in bash; `apply` handles conflicts.

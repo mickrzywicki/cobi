@@ -178,6 +178,8 @@ settings, hooks, plugins and MCP servers are neither used nor changed.
 - The host never runs git inside a clone the agent can write to; it only fetches commits from it. The only thing it puts
   in there is a git bundle (`cobi sync`, `cobi apply --agent`), made outside and moved in without following links. Task
   metadata lives outside the container.
+- coi reads `.coi/` in a workspace as config. `start` and the senior review refuse a `.coi/` that differs from the one
+  in your `main` (or any, when the project has none), and `diff`/`apply` flag it.
 - `cobi try`, and anything you run after `cobi apply`, executes the agent's code **on your machine**. Read `cobi diff` first.
 - Don't open `state/` in an IDE and don't `cd` into it: editors and shell tools may run files the agent wrote.
 - The agent can read its own copy of your Claude login and use your limits. Nothing else of yours is in there.

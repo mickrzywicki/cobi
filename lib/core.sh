@@ -34,18 +34,62 @@ is_protected() { case $1 in main|master|production|"$MAIN") return 0 ;; esac; re
 # The host's Go install: COBI_GOROOT, else the newest Go that mise installed (may be a path with no Go in it).
 go_root() { printf '%s' "${COBI_GOROOT:-$(readlink -f "$HOME/.local/share/mise/installs/go/latest" 2>/dev/null || true)}"; }
 
-# coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml.
+# "cobi-<project>", the name of its image and config files: [a-z0-9-] for Incus, capped. A name that had to be
+# changed gets a hash, so two projects never share one.
+image_name() {
+  local s=${1,,}
+  s=${s//[^a-z0-9]/-}
+  [[ $s == "$1" && ${#s} -le 40 ]] || s=${s:0:33}-$(printf %s "$1" | sha256sum | cut -c1-6)
+  printf 'cobi-%s' "$s"
+}
+
+# Sets MANIFESTS (files at the root of origin/$MAIN that coi/registries knows) and REG (their registry domains).
+# Only file names come from the project, every domain from the table.
+registries() {
+  local files line d
+  REG=() MANIFESTS=()
+  files=$(git -C "$TOP" ls-tree --name-only "refs/remotes/origin/$MAIN" 2>/dev/null) || return 0
+  while read -ra line; do
+    [[ ${#line[@]} -gt 1 && ${line[0]} != \#* ]] && grep -qxF -- "${line[0]}" <<< "$files" || continue
+    MANIFESTS+=("${line[0]}")
+    for d in "${line[@]:1}"; do
+      [[ $d =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "coi/registries: bad domain '$d'"
+      [[ " ${REG[*]} " == *" $d "* ]] || REG+=("$d")
+    done
+  done < "$R/coi/registries"
+}
+
+# coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml. Also sets COI_SENIOR_CONFIG and NET_NOTE.
 coi_env() {
   mkdir -p "$STATE"
-  sed "s#@BOX@#$R/box#g" "$R/coi/config.toml" > "$STATE/coi.toml"
+  local cfg=$STATE/coi.toml senior=$STATE/coi-senior.toml go name img= add
+  NET_NOTE= REG=() MANIFESTS=()
+  go=$(go_root)
+  # A project (project() ran; not a P left over from each_task) can have its own image and registries. They get
+  # config files of their own, so projects running side by side do not overwrite each other's.
+  if [[ -n ${P:-} && ${TOP:-} == "$PROJECTS/$P" ]]; then
+    name=$(image_name "$P")
+    registries
+    if incus image info "$name" >/dev/null 2>&1; then   # built by cobi build, else coi-default stays
+      img=$name
+      grep -qx go "$STATE/images/$img" 2>/dev/null && go=   # the image has the project's Go
+    fi
+    [[ -z $img && ${#REG[@]} == 0 ]] || cfg=$STATE/coi.$name.toml senior=$STATE/coi-senior.$name.toml
+  fi
+  sed "s#@BOX@#$R/box#g" "$R/coi/config.toml" > "$cfg"
+  if (( ${#REG[@]} )); then
+    printf -v add '"%s", ' "${REG[@]}"
+    sed -i "s/^allowed_domains = \[\$/&\n  $add/" "$cfg"
+    NET_NOTE="network: + ${REG[*]} (${MANIFESTS[*]})"
+  fi
   # Go for the agents, read-only: the image has none, and the Go proxy sends toolchain downloads to
   # storage.googleapis.com, which would be a way out. COBI_GOROOT, else the newest Go that mise installed.
-  local go; go=$(go_root)
-  [[ -x $go/bin/go ]] && printf '\n[[mounts.default]]\nhost = "%s"\ncontainer = "/opt/go"\nreadonly = true\n' "$go" >> "$STATE/coi.toml"
+  [[ -n $go && -x $go/bin/go ]] && printf '\n[[mounts.default]]\nhost = "%s"\ncontainer = "/opt/go"\nreadonly = true\n' "$go" >> "$cfg"
+  [[ -z $img ]] || printf '\n[container]\nimage = "%s"\n' "$img" >> "$cfg"
   # Senior review: headless `claude -p` (coi prompt mode needs bypass) in a throwaway container, read-only job.
   sed -e 's#^binary = .*#binary = "/opt/task/senior-claude"#' -e 's#^permission_mode = .*#permission_mode = "bypass"#' \
-    "$STATE/coi.toml" > "$STATE/coi-senior.toml"
-  export COI_CONFIG=$STATE/coi.toml
+    "$cfg" > "$senior"
+  export COI_CONFIG=$cfg COI_SENIOR_CONFIG=$senior
 }
 
 # Runs as the container's `code` user (coi default uid 1000), no shell in between.

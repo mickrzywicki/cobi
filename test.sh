@@ -239,6 +239,150 @@ COBI_GOROOT=$tmp/go STATE=$COBI_STATE R=$R bash -c '. "$R/lib/core.sh"; coi_env'
 check '[[ $(grep -A2 "host = \"$tmp/go\"" "$COBI_STATE/coi.toml") == *"/opt/go"*"readonly = true"* ]]' "the host's Go is mounted read-only"
 COBI_GOROOT=$tmp/nogo STATE=$COBI_STATE R=$R bash -c '. "$R/lib/core.sh"; coi_env'
 check '! grep -q /opt/go "$COBI_STATE/coi.toml"' "no Go on the host, no mount"
+# Per project: cobi build makes cobi-<project> with its language versions, its manifests add their registries.
+name() { bash -c '. "$1/lib/core.sh"; image_name "$2"' _ "$R" "$1"; }
+long=$(name "$(printf 'a%.0s' {1..60})")
+check '[[ $(name proj) == cobi-proj && $(name My.App_x) =~ ^cobi-my-app-x-[0-9a-f]{6}$ ]]' "image name: [a-z0-9-] for Incus"
+check '[[ $long =~ ^cobi-a{33}-[0-9a-f]{6}$ && $(name My.App) != $(name my-app) ]]' "image name: capped, no two projects share one"
+# Stand-ins: an image exists once coi built it.
+mkdir -p "$tmp/img/images" "$tmp/dochome/.claude"; echo x > "$tmp/dochome/.claude/.credentials.json"
+cat > "$tmp/img/incus" <<EOF
+#!/bin/sh
+case "\$*" in
+  "image info "*) [ -f "$tmp/img/images/\$3" ] ;;
+  "image list coi-default -f csv") echo coi-default ;;
+esac
+EOF
+cat > "$tmp/img/coi" <<EOF
+#!/bin/sh
+echo "\$* [\$(basename "\$COI_CONFIG") \$(pwd)]" >> "$tmp/img/coi.log"
+case \$1 in
+  build) [ ! -e "$tmp/img/fail" ] || exit 1; if [ -e "$tmp/img/slow" ]; then mkdir "$tmp/img/building" || echo overlap >> "$tmp/img/coi.log"; sleep 2; rmdir "$tmp/img/building"; fi; : > "$tmp/img/images/\$3" ;;
+  run) echo '{"type":"result","result":"SENIOR VERDICT: LGTM"}' ;;
+esac
+EOF
+for c in sudo column notify-send; do printf '#!/bin/sh\n' > "$tmp/img/$c"; done
+chmod +x "$tmp/img/incus" "$tmp/img/coi" "$tmp/img/sudo" "$tmp/img/column" "$tmp/img/notify-send"
+img() { HOME=$tmp/dochome PATH=$tmp/img:$PATH COBI_GOROOT=$tmp/go "$R/bin/cobi" "$@"; }
+git init -q --bare "$tmp/img-origin.git"
+A=$COBI_PROJECTS/My.App
+git clone -q "$tmp/img-origin.git" "$A" 2>/dev/null
+cd "$A"
+echo 3.3.1 > .ruby-version; printf 'v22.1.0' > .node-version; echo 'lts/iron' > .nvmrc
+printf '3.12.1\r\n3.11.7\n' > .python-version; echo temurin-21.0.1+12 > .java-version
+printf 'module x\n\ngo 1.27.5\n\nrequire y v1\n' > go.mod
+printf '# pinned\n\njava 21 17.0.2\nterraform 1.9.0\n' > .tool-versions
+printf '# versions, żółw {{exec(command=1)}}\n[env]\nA = "{{exec(command=1)}}"\n[tools]   # languages\nrust = "1.80"   # stable\nnode = [\n  "22",   # lts\n  \x2720\x27,\n]\n[tasks.t]\nrun = "id"\n' > mise.toml
+printf 'source "https://evil.example.com"\ngem "x", source: "https://evil.example.org"\n' > Gemfile
+echo secret > .env; mkdir sub; echo x > sub/Cargo.toml
+git add -A; git commit -qm init; git push -q origin main; git remote set-head origin -a >/dev/null
+echo 9.9.9 > .ruby-version   # not on origin/main: must not be used
+m=$(name My.App); b=$COBI_STATE/profiles/$m/build.sh; cfg=$COBI_STATE/coi.$m.toml; sen=$COBI_STATE/coi-senior.$m.toml
+out=$(img doctor) && rc=0 || rc=$?
+check '[[ $rc == 0 && $out == *"warn  image $m for this project: not built"*"cobi build"*"ready:"* && $out != *FAIL* ]]' "doctor: a missing image warns, still ready"
+img build >/dev/null
+check '[[ $(cat "$tmp/img/coi.log") == "build --profile $m --force [coi.$m.toml $COBI_STATE]" ]]' "build: coi build --profile cobi-<project>, from the state directory"
+check 'grep -qx "image = \"$m\"" "$COBI_STATE/profiles/$m/config.toml" && grep -qx "base = \"coi-default\"" "$COBI_STATE/profiles/$m/config.toml" && bash -n "$b"' "build: the profile is next to COI_CONFIG"
+mkdir "$tmp/dec"; grep '^mkdir -p /opt/cobi/versions ' "$b" | sed "s#/opt/cobi/versions#$tmp/dec#g" | bash
+is() { cmp -s "$tmp/dec/$1" <(printf '%b' "$2"); }   # exact bytes
+check 'is .ruby-version "3.3.1\n" && is .node-version "v22.1.0\n" && is .nvmrc "lts/iron\n" && is .python-version "3.12.1\n3.11.7\n" && is .java-version "temurin-21.0.1+12\n"' "build: single versions, written anew"
+check 'is .tool-versions "java 21 17.0.2\nterraform 1.9.0\n" && is go.mod "go 1.27.5\n"' "build: .tool-versions and go.mod's go line, written anew"
+check 'is mise.toml "[tools]\nrust = \"1.80\"\nnode = [\"22\", \"20\"]\n"' "build: mise.toml is a new file of its tools only: no comment, other table or template"
+check '[[ $(ls -A "$tmp/dec" | wc -l) == 8 && ! -e $tmp/dec/.env && ! -e $tmp/dec/Gemfile ]]' "build: no other files of the project"
+img new k1 >/dev/null; : > "$tmp/img/coi.log"; img kill k1
+check '[[ $(cat "$tmp/img/coi.log") == "kill --force "*"[coi.$m.toml "* ]]' "this project's containers get its own config"
+check '[[ $(grep -hx "image = \"$m\"" "$cfg" "$sen" | wc -l) == 2 ]]' "agents and senior use its image"
+check '! grep -q /opt/go "$cfg" "$sen"' "the image has the project's Go: the host's is not mounted over it"
+check 'grep -qx has_go=1 "$b"' "build: a declared Go must be in the image"
+out=$(img doctor 2>&1) || true
+check '[[ $out == *"ok    image $m"* && $out != *"only [tools]"* ]]' "doctor: a current image is ok, without the parser's notes"
+check 'grep -qF "\"rubygems.org\", \"index.rubygems.org\"," "$cfg" && grep -qF "\"rubygems.org\", \"index.rubygems.org\"," "$sen" && grep -qF "\"api.anthropic.com\"" "$cfg"' "a Gemfile at the root of main adds the Ruby registries, for the senior too"
+check '! grep -qE "evil|crates" "$cfg" "$sen"' "no domain from inside a project file; a manifest in a subfolder adds nothing"
+out=$(TMUX= COBI_NO_COI= img new k2)
+check '[[ $out == *"network: + rubygems.org index.rubygems.org (Gemfile)"* ]]' "new says which registries were added"
+out=$(TMUX= COBI_NO_COI= img start k2)
+check '[[ $out == *"network: + rubygems.org index.rubygems.org (Gemfile)"* ]]' "start says it too"
+echo s >> "$COBI_STATE/tasks/My.App/k2/clone/go.mod"; git -C "$COBI_STATE/tasks/My.App/k2/clone" commit -qam s
+: > "$tmp/img/coi.log"; TMUX= COBI_NO_COI= img senior k2 >/dev/null
+check 'grep -q "^run -w .*\[coi-senior.$m.toml " "$tmp/img/coi.log"' "the senior runs with the project's config"
+git checkout -q .ruby-version
+: > "$tmp/img/coi.log"; good=$(git rev-parse HEAD)
+bad() {   # file, content, what is wrong with it: the build refuses and says which file
+  git checkout -q "$good" -- .
+  printf '%b' "$2" > "$1"; git commit -qam bad; git push -q origin main
+  file=$1; out=$(img build 2>&1) && rc=0 || rc=$?
+  check '[[ $rc != 0 && $out == *"cobi: $file: "*"$file on origin/main: not built"* ]]' "refused, $3 ($file)"
+}
+bad mise.toml '[tools]\nruby = """{\\\n{exec(command=1)}}"""\n' "a template split by a line-ending backslash"
+bad mise.toml '[tools]\nruby = "{{exec(command=1)}}"\n' "a template"
+bad mise.toml '[tools]\nnode = { version = "22", postinstall = "id" }\n' "an inline table with postinstall"
+bad mise.toml '[tools]\nruby = "$(id)"\n' "a command as a version"
+bad mise.toml '[tools]\n"npm:cowsay" = "1"\n' "a backend prefix"
+bad mise.toml '[tools.ruby]\nversion = "3"\n' "a tool table"
+bad mise.toml '[tools\n' "not TOML"
+bad .tool-versions 'npm:cowsay 1.5.0\n' "a backend prefix"
+bad .tool-versions 'ruby $(id)\n' "a command as a version"
+bad .tool-versions 'ruby 3\x00.3\n' "a NUL byte"
+bad .ruby-version '$(id)\n' "a command as a version"
+bad .ruby-version '3.3.1\n3.2.0\n' "two versions"
+bad .nvmrc 'lts/$(id)\n' "not an lts name"
+check '[[ ! -s $tmp/img/coi.log ]]' "nothing of the refused files is built"
+git checkout -q "$good" -- .; git commit -qam good; git push -q origin main
+check '[[ $(img doctor) == *"ok    image $m for this project"* ]]' "doctor: the image matches origin/main"
+echo 3.4.0 > .ruby-version; git commit -qam bump; git push -q origin main
+check '[[ $(img doctor) == *"warn  image $m: version files or coi/build.sh changed"*"ready:"* ]]' "doctor: a new version warns"
+mkdir -p "$tmp/nopy"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nopy/python3"; chmod +x "$tmp/nopy/python3"
+check '[[ $(PATH=$tmp/nopy:$PATH img doctor) == *"needs python3 with tomllib"*"ready:"* ]]' "doctor: without python3 the image line says so, still ready"
+# new and start keep an opted-in project's image current.
+run() { : > "$tmp/img/coi.log"; out=$(TMUX= COBI_NO_COI= img "$@" 2>&1) && rc=0 || rc=$?; did=$(cut -d' ' -f1 "$tmp/img/coi.log" | tr '\n' ' '); }
+run start k2
+check '[[ $rc == 0 && $out == *"versions changed: building $m, ~a few minutes"* && $did == "build shell " ]]' "start: a stale image is built first"
+run start k2
+check '[[ $rc == 0 && $out != *building* && $did == "shell " ]]' "start: a current image is not built again"
+run new k4
+check '[[ $rc == 0 && $out != *building* && $out != *hint:* && $did == "shell " ]]' "new: a current image is not built again"
+echo 3.5.0 > .ruby-version; git commit -qam bump2; git push -q origin main
+touch "$tmp/img/fail"; run new k5
+check '[[ $rc != 0 && $out == *"building $m failed"* && $did == "build " && ! -e $COBI_STATE/tasks/My.App/k5 ]]' "new: a failed build stops, no start on a stale image, no task left"
+run start k2
+check '[[ $rc != 0 && $did == "build " ]]' "start: the same"
+rm "$tmp/img/fail"; run new k5
+check '[[ $rc == 0 && $did == "build shell " ]]' "new: a stale image is built first"
+echo 3.6.0 > .ruby-version; git commit -qam bump3; git push -q origin main
+touch "$tmp/img/slow"; : > "$tmp/img/coi.log"
+TMUX= COBI_NO_COI= img start k2 >/dev/null 2>&1 & first=$!
+TMUX= COBI_NO_COI= img start k5 >/dev/null 2>&1 & second=$!
+wait "$first"; wait "$second"
+check '[[ $(grep -c "^build " "$tmp/img/coi.log") == 1 && $(grep -c "^shell " "$tmp/img/coi.log") == 2 ]]' "two starts at once build the image once"
+: > "$tmp/img/coi.log"; echo 3.7.0 > .ruby-version; git commit -qam bump4; git push -q origin main
+img build >"$tmp/img/by-hand" 2>&1 & first=$!
+TMUX= COBI_NO_COI= img start k2 >"$tmp/img/by-start" 2>&1 & second=$!
+wait "$first"; wait "$second"; rm "$tmp/img/slow"
+check 'grep -q "^build " "$tmp/img/coi.log" && ! grep -q overlap "$tmp/img/coi.log"' "cobi build by hand and a start never build at the same time"
+check 'grep -q "another build of $m is running: waiting" "$tmp/img/by-hand" "$tmp/img/by-start"' "the one that waits says so"
+printf '[tools]\n"npm:prettier" = "3"\n' > mise.toml; git commit -qam refusedfile; git push -q origin main
+run start k2
+check '[[ $rc != 0 && $did == "" && $out == *"not built"*"incus image delete $m"* ]]' "start: a refused file says how to go on without the image"
+git revert -n HEAD >/dev/null; git commit -qm unrefused; git push -q origin main
+rm "$tmp/img/images/$m"; run new k6
+check '[[ $rc == 0 && $did == "shell " && $out != *building* && $(grep -c "^hint: .*cobi build" <<< "$out") == 1 ]]' "new: never built, or the image deleted: no build, one hint"
+run start k2
+check '[[ $did == "shell " && $out != *hint:* && $out != *building* ]]' "start: never built: no build, no hint"
+cd "$COBI_PROJECTS/proj"; run new k7; cd "$A"
+check '[[ $rc == 0 && $did == "shell " && $out != *hint:* ]]' "new: a project without versions gets no hint"
+check '[[ $(cd "$tmp" && img doctor) != *"image cobi-"* ]]' "doctor outside a project says nothing about images"
+(cd "$tmp" && refused img build)
+# Another project, without manifests or image: the shared config, as before. A Gemfile of the agent's adds nothing.
+cd "$COBI_PROJECTS/proj"
+img new k3 >/dev/null; echo x > "$COBI_STATE/tasks/proj/k3/clone/Gemfile"
+git -C "$COBI_STATE/tasks/proj/k3/clone" add Gemfile; git -C "$COBI_STATE/tasks/proj/k3/clone" commit -qm g
+: > "$tmp/img/coi.log"; img kill k3
+check '[[ $(cat "$tmp/img/coi.log") == *"[coi.toml "* && ! -e $COBI_STATE/coi.cobi-proj.toml ]] && ! grep -qE "rubygems|^image" "$COBI_STATE/coi.toml"' "other projects keep coi-default; a Gemfile only in the agent's clone adds nothing"
+mkdir -p "$tmp/badR"; cp -r "$R/lib" "$R/coi" "$tmp/badR/"; printf 'Gemfile %s\n' 'x.org",evil' > "$tmp/badR/coi/registries"
+bad_table() { STATE=$tmp/badstate R=$tmp/badR PROJECTS=$COBI_PROJECTS P=My.App TOP=$A MAIN=main PATH=$tmp/img:$PATH bash -c '. "$R/lib/core.sh"; coi_env'; }
+refused bad_table
+cobi rm k1 --force >/dev/null 2>&1 || (cd "$A" && cobi rm k1 --force >/dev/null)
+for t in k2 k4 k5 k6; do (cd "$A" && cobi rm $t --force >/dev/null); done; cobi rm k3 --force >/dev/null; cobi rm k7 --force >/dev/null
 # A fake sudo: the real one would open a root session (an alert in coi's audit when this runs inside an agent).
 mkdir -p "$tmp/nosudo"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nosudo/sudo"; chmod +x "$tmp/nosudo/sudo"
 check '[[ $(HOME=$tmp PATH=$tmp/nosudo:$PATH cobi doctor) == *"log in"*"sudo rule"*"not ready"* ]]' "doctor says what is missing and how to fix it"
@@ -430,6 +574,7 @@ EOF2
 cat > "$tmp/rec/incus" <<'EOF2'
 #!/bin/sh
 # `incus exec <box> ... -- <command>`: log the command; pgrep says whether the agent runs (FAKE_AGENT=1).
+[ "$1" != image ] || exit 1   # no project image
 while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
 echo "$*" >> "$RECLOG"
 case $1 in

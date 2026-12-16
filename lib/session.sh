@@ -51,6 +51,7 @@ start_session() {
 Make it the same as in origin/$MAIN again (delete it if the project has none), then: cobi start ${T##*/}"
   rm -f -- "$D/.task/status.json"   # stale state from the previous session
   coi_env
+  [[ -z $NET_NOTE ]] || echo "$NET_NOTE"
   hide_inner_status
   if [[ -n ${TMUX:-} ]]; then
     tmux new-window -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi shell -w "$D" --slot 1 "${@:2}"
@@ -76,6 +77,7 @@ cmd_new() {
   is_protected "$branch" && die "refusing protected branch '$branch'"
   [[ ! -e $T ]] || die "task '$P/$1' already exists"
   git -C "$TOP" fetch -q origin
+  image_refresh new   # before the task exists: a failed build leaves nothing behind
   base=$(git -C "$TOP" rev-parse --verify -q "refs/remotes/origin/$MAIN^{commit}") || die "no origin/$MAIN"
 
   mkdir -p "$T"
@@ -109,6 +111,7 @@ cmd_start() {
     # Nothing may write to the clone between the .coi check and coi's start.
     [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
   fi
+  image_refresh start
   start_session "$@"
 }
 

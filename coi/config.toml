@@ -1,5 +1,6 @@
 # coi config used by `cobi` (rendered to state/coi.toml and passed as COI_CONFIG,
 # layered on top of ~/.coi/config.toml). @BOX@ becomes this repo's box/ directory.
+# A project can get more allowed_domains from coi/registries and an image of its own (cobi build).
 
 [tool]
 name = "claude"

@@ -108,7 +108,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, live list with notifications, the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
-| `cobi peek <id>` | for frontends: the agent's current screen as plain text |
+| `cobi peek <id> [--senior]` | for frontends: the agent's current screen (`--senior`: the last senior review's log) as plain text |
 | `cobi events [--since <unix-ts>]` | for frontends: task states, the agent's tool calls and security events, one JSON object a line, until killed |
 | `cobi build` | optional, in a project: build, or rebuild, its image with its [language versions](#language-versions) |
 | `cobi doctor`, `cobi version` | check this machine, show the version |
@@ -184,20 +184,29 @@ cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
 bin/cobi-tui          # uses `cobi` from PATH, or $COBI_BIN; no notifications then
 ```
 
-It shows your Claude limits, the tasks with their state and activity of the last 15 minutes, coi's security events (a
-high or critical one opens a popup) and, for the selected task, its live screen (with the reviewer's verdict) or a
-timeline of its tool calls. The top right corner of that panel counts the task's reviews: `review N · senior M`, all
+It shows your Claude limits, the tasks, coi's security events (a high or critical one opens a popup) and, for the
+selected task, one of three tabs: its live screen (with the reviewer's verdict), a timeline of its tool calls, or the log
+of its last senior review.
+
+Each task takes several lines in the list, wrapped to the pane, so nothing is cut: id, project, state (with the time since
+the last heartbeat, the activity of the last 15 minutes and the window), branch, and the reviewer's verdict with the
+review counts. `◇ senior due` means a senior review is waiting to start, `◆ senior running` that one runs.
+
+When a senior review of the selected task starts, the panel switches to the senior tab by itself, and goes back to live 5
+seconds after it ends, unless you changed the tab or the task in the meantime. A review of another task changes nothing.
+
+The top right corner of that panel counts the task's reviews: `review N · senior M`, all
 reviewer and senior runs since it started (`r3 s1` when narrow, nothing when there is no room).
 
 | Key | What it does |
 |---|---|
 | `↑` `↓` | choose a task |
-| `tab` | live screen, activity |
+| `tab` | live screen, activity, senior review |
 | `enter` | go to the task's window in cobi tmux |
 | `o` | open a window for a running agent that has none |
 | `m` | write the agent a message, `ctrl+s` sends it |
 | `s` | start its agent again, asks whether to continue the conversation |
-| `d` | `cobi diff` in `less` |
+| `d` | `cobi diff` in `less`, in color |
 | `u` | sync: give the agent the newest `origin/main` to merge (`cobi sync`), asks first |
 | `k`, `r` | kill the container, remove the task; both ask first |
 | `?`, `q` | help, quit |

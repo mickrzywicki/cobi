@@ -26,7 +26,7 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
                            --resume continues its last conversation
   cobi attach <id>         reattach to the agent's session
   cobi say <id> [text]     send text to the agent (no text: read stdin, e.g. < review.md)
-  cobi diff <id>           show agent commits not applied yet, flag risky files
+  cobi diff <id> [--color] show agent commits not applied yet, flag risky files (--color: also into a pipe)
   cobi try <id> [command]  put the agent's code in your checkout to test it, without accepting it; runs the command
                            there and offers to send a failure to the agent
   cobi apply <id>          stage agent's new changes on your current branch (never commits/pushes)
@@ -42,7 +42,8 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
                            cobi watch runs it by itself once the reviewer says Ship
   cobi build               optional: build this project's image (coi-default, shellcheck, its language versions);
                            once; new and start then rebuild it when those versions change
-  cobi peek <id>           the agent's current screen as plain text, for frontends
+  cobi peek <id> [--senior]   the agent's current screen (--senior: the last senior review's log) as plain text,
+                           for frontends
 anywhere:
   cobi ls [--json]         all tasks: state, heartbeat, container (--json: for frontends)
   cobi watch               live table + desktop notification when an agent needs you

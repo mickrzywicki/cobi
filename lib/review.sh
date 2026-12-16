@@ -65,13 +65,14 @@ apply_conflicts() {
 }
 
 cmd_diff() {
-  [[ $# -eq 1 ]] || usage 1
+  [[ $# -eq 1 || ( $# -eq 2 && $2 == --color ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"; fetch_agent
-  local base; base=$(apply_base "$REF/agent")
+  local base color=(); base=$(apply_base "$REF/agent")
+  [[ $# -eq 1 ]] || color=(--color=always)   # for a reader that shows colors from a pipe (cobi-tui's less)
   echo "== agent commits not applied yet ($BRANCH)"
-  git -C "$TOP" --no-pager log --oneline "$REF/applied..$REF/agent"
+  git -C "$TOP" --no-pager log "${color[@]}" --oneline "$REF/applied..$REF/agent"
   risky "$base" "$REF/agent"
-  git -C "$TOP" diff --stat -p "$base" "$REF/agent"
+  git -C "$TOP" diff "${color[@]}" --stat -p "$base" "$REF/agent"
 }
 
 # Test the agent's work on your machine without accepting it: while this runs, your checkout is on the agent's commit

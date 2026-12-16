@@ -18,7 +18,7 @@ func text(m *model) string { return sgr.ReplaceAllString(m.render(), "") }
 // screens calls f with the model showing every tab and every dialog.
 func screens(t *testing.T, m *model, f func(name string)) {
 	t.Helper()
-	for _, tb := range []tab{tabLive, tabActivity} {
+	for _, tb := range []tab{tabLive, tabActivity, tabSenior} {
 		m.tab, m.dlg = tb, dialog{}
 		f(fmt.Sprint("tab ", tb))
 	}
@@ -56,7 +56,8 @@ func TestScreenShowsTheData(t *testing.T) {
 	for _, want := range []string{
 		"✻ cobi", "58% ↻1h12m", "31%", "● export-csv", "ticketing_app", "working · 2m", "w3",
 		"⚑ small-info-on-icon", "needs you · just now", "agent gone · 40h · s = start", "○ old-one",
-		"ticketing_app/export-csv ── live │ activity ─", "review 3 · senior 1 ─╮", "esc to interrupt",
+		"ai/small-info-on-icon", "reviewer: no verdict yet · review 0",
+		"ticketing_app/export-csv ── live │ activity │ senior ─", "r3 s1 ─╮", "esc to interrupt",
 		"branch ai/export-csv · reviewer: Ship @ a1b2c3d", "now running: ▶ bundle exec rspec",
 		"export-csv        high  Large container I/O write  ↳ bundle install   (+4 more)",
 		"enter go to window",
@@ -78,9 +79,9 @@ func TestReviewCounter(t *testing.T) {
 		width int
 		end   string
 	}{
-		{120, "─ review 3 · senior 1 ─╮"},
-		{64, "─ r3 s1 ─╮"},
-		{50, "live │ activity ──╮"},
+		{140, "─ review 3 · senior 1 ─╮"},
+		{71, "─ r3 s1 ─╮"},
+		{64, "live │ activity │ senior ───────╮"},
 	} {
 		m.Update(tea.WindowSizeMsg{Width: c.width, Height: 24})
 		var title string
@@ -92,6 +93,10 @@ func TestReviewCounter(t *testing.T) {
 		if !strings.Contains(title, "ticketing_app/export-csv ── ") || !strings.HasSuffix(title, c.end) {
 			t.Errorf("width %d: %q, want the end %q", c.width, title, c.end)
 		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: minWidth, Height: 24})
+	if got := text(m); !strings.Contains(got, "live │ activity │ senior ─╮") {
+		t.Errorf("the tabs are cut:\n%s", got)
 	}
 }
 
@@ -187,5 +192,100 @@ func TestMessageInputFitsItsPopup(t *testing.T) {
 		}
 		press(m, "esc")
 		m.drafts = map[string]string{}
+	}
+}
+
+// paneText is what a pane says, without its frame, the wrapping and the spaces.
+func paneText(lines []string) string {
+	var b strings.Builder
+	for _, l := range lines[1 : len(lines)-1] {
+		l = strings.TrimSuffix(strings.TrimPrefix(sgr.ReplaceAllString(l, ""), "│ "), " │")
+		b.WriteString(strings.Join(strings.Fields(l), ""))
+	}
+	return b.String()
+}
+
+func TestTaskListWrapsAndCutsNothing(t *testing.T) {
+	m, _ := testModel(t)
+	s := fixture(t)
+	x := &s.Tasks[0]
+	x.Project = "a-project-with-a-very-long-directory-name_and_more_of_it"
+	x.Branch = "feature/a-branch-name-that-does-not-fit-in-any-narrow-pane-at-all"
+	x.State, x.SeniorRunning = "senior", true
+	m.Update(listMsg{snap: s})
+	for _, w := range []int{30, 40, 46} {
+		pane := m.tasksPane(w, 40)
+		for _, l := range pane {
+			if got := lipgloss.Width(l); got != w {
+				t.Fatalf("width %d: a line of %d columns: %q", w, got, l)
+			}
+		}
+		got := paneText(pane)
+		for _, want := range []string{
+			"▸◆export-csv", x.Project, x.Branch, "seniorrunning·2m·w3",
+			"reviewer:Ship@a1b2c3d·review3·senior1", "s=start",
+		} {
+			if !strings.Contains(got, strings.ReplaceAll(want, " ", "")) {
+				t.Errorf("width %d: no %q in %q", w, want, got)
+			}
+		}
+		if strings.Contains(got, "…") {
+			t.Errorf("width %d: something is cut: %q", w, got)
+		}
+	}
+
+	// Due, and running while the state says something else.
+	x.SeniorRunning = false
+	m.Update(listMsg{snap: s})
+	if got := paneText(m.tasksPane(46, 40)); !strings.Contains(got, "◇export-csv") || !strings.Contains(got, "seniordue") {
+		t.Errorf("due: %q", got)
+	}
+	x.State, x.SeniorRunning = "frozen", true
+	m.Update(listMsg{snap: s})
+	if got := paneText(m.tasksPane(46, 40)); !strings.Contains(got, "frozen·◆seniorrunning") {
+		t.Errorf("frozen: %q", got)
+	}
+}
+
+func TestTaskListScrollsToTheSelection(t *testing.T) {
+	m, _ := testModel(t)
+	for _, h := range []int{4, 9, 14, 20} {
+		for _, i := range []int{0, 1, 2, 3, 1, 0} {
+			m.selectTask(i)
+			pane := m.tasksPane(30, h)
+			id := m.tasks[i].ID
+			if got := paneText(pane); len(pane) != h || !strings.Contains(got, "▸") || !strings.Contains(got, id[:6]) {
+				t.Errorf("height %d, task %d: %q", h, i, got)
+			}
+			// By whole tasks: the first line shown is the id line of one.
+			if first := sgr.ReplaceAllString(pane[1], ""); strings.HasPrefix(first, "│     ") {
+				t.Errorf("height %d, task %d: starts inside a task: %q", h, i, first)
+			}
+			if block := m.taskLines(m.tasks[i], true, testNow, 26); len(block) <= h-2 {
+				if got := paneText(pane); !strings.Contains(got, paneText(box("", block, 30, len(block)+2, line))) {
+					t.Errorf("height %d: task %d is not whole: %q", h, i, got)
+				}
+			}
+		}
+	}
+}
+
+func TestSeniorLogWrapsAndKeepsItsEnd(t *testing.T) {
+	m, _ := testModel(t)
+	m.tab = tabSenior
+	log := "the start\n" + strings.Repeat("old line\n", 100) + "  " + strings.Repeat("word ", 60) + "THE-END\n\n"
+	m.Update(peekMsg{key: m.selKey, senior: true, screen: log})
+	got := m.senior(m.tasks[0], 30, 8)
+	for _, l := range got {
+		if lipgloss.Width(l) > 30 {
+			t.Errorf("not wrapped: %q", l)
+		}
+	}
+	if len(got) != 8 || !strings.HasSuffix(got[7], "THE-END") || strings.Contains(strings.Join(got, ""), "the start") {
+		t.Errorf("%q", got)
+	}
+	m.Update(peekMsg{key: m.selKey, screen: "the agent's screen"}) // a live read that came late
+	if !strings.Contains(text(m), "THE-END") {
+		t.Error("the agent's screen replaced the senior's log")
 	}
 }

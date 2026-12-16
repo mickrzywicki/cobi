@@ -13,6 +13,9 @@ senior_due() {
   [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds < SENIOR_ROUNDS ))
 }
 
+# True while a senior review of the task runs. A lock left by a crash does not count.
+senior_running() { kill -0 "$(cat "$T/senior.lock/pid" 2>/dev/null)" 2>/dev/null; }
+
 # Sets the caller's sha and ship: the reviewer's last verdict. Agent-controlled, so checked.
 read_verdict() {
   local f=$D/.task/verdict.json

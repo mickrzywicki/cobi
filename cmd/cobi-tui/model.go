@@ -16,7 +16,11 @@ type tab int
 const (
 	tabLive tab = iota
 	tabActivity
+	tabSenior
 )
+
+// seniorLinger is how long the panel stays on a finished senior review it showed by itself.
+const seniorLinger = 5 * time.Second
 
 type dialogKind int
 
@@ -57,10 +61,14 @@ type model struct {
 	ticks   int
 	listing bool
 
-	screen    string // peek of screenKey
-	screenKey string
-	screenErr string
-	peeking   string // the task a peek is running for
+	screen       string // peek of screenKey
+	screenKey    string
+	screenSenior bool // screen is the senior's log, not the agent's screen
+	screenErr    string
+	peeking      peek // the peek on its way
+
+	autoSenior bool      // the panel went to the senior tab by itself, and you changed nothing since
+	returnAt   time.Time // when it goes back to live; zero: not yet
 
 	dlg    dialog
 	alerts []event // high audit events waiting for their popup
@@ -86,7 +94,13 @@ type (
 	}
 	peekMsg struct {
 		key, screen string
+		senior      bool
 		err         error
+	}
+	// peek is one read: of which task, and whether of its senior's log.
+	peek struct {
+		key    string
+		senior bool
 	}
 	// doneMsg is the end of an action.
 	doneMsg struct {
@@ -143,16 +157,21 @@ func (m *model) listCmd() tea.Cmd {
 	}
 }
 
-// peekCmd reads the selected task's screen, if the live tab shows it and no read is on the way.
+// peekCmd reads what the live or the senior tab shows of the selected task, if no such read is on the way.
 func (m *model) peekCmd() tea.Cmd {
 	t, ok := m.selected()
-	if !ok || m.tab != tabLive || m.peeking == t.key() {
+	want := peek{t.key(), m.tab == tabSenior}
+	if !ok || m.tab == tabActivity || m.peeking == want {
 		return nil
 	}
-	m.peeking = t.key()
+	m.peeking = want
+	var flags []string
+	if want.senior {
+		flags = []string{"--senior"}
+	}
 	return func() tea.Msg {
-		screen, err := m.be.peek(m.ctx, t)
-		return peekMsg{t.key(), screen, err}
+		screen, err := m.be.peek(m.ctx, t, flags...)
+		return peekMsg{want.key, screen, want.senior, err}
 	}
 }
 
@@ -168,8 +187,23 @@ func (m *model) find(key string) (int, bool) {
 	return i, i >= 0
 }
 
+// seniorRunning says that a senior review of the selected task runs.
+func (m *model) seniorRunning() bool {
+	t, ok := m.selected()
+	return ok && t.SeniorRunning
+}
+
+// stay keeps the panel where it is: you chose a tab or a task, so it does not go back to live by itself.
+func (m *model) stay() { m.autoSenior, m.returnAt = false, time.Time{} }
+
 // selectTask moves the selection and forgets the other task's screen.
 func (m *model) selectTask(i int) {
+	before := m.selKey
+	defer func() {
+		if m.selKey != before {
+			m.stay()
+		}
+	}()
 	m.sel = max(0, min(i, len(m.tasks)-1))
 	m.selKey = ""
 	if t, ok := m.selected(); ok {
@@ -206,19 +240,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.now().After(m.statusUntil) {
 			m.status = ""
 		}
-		var list tea.Cmd
+		if !m.returnAt.IsZero() && !m.now().Before(m.returnAt) {
+			m.tab = tabLive
+			m.stay()
+		}
+		var list, read tea.Cmd
 		if m.ticks%2 == 0 {
 			list = m.listCmd()
 		}
-		cmd = tea.Batch(tick(), list, m.peekCmd())
+		if m.tab != tabSenior || m.ticks%2 == 0 { // the senior's log every 2 s
+			read = m.peekCmd()
+		}
+		cmd = tea.Batch(tick(), list, read)
 	case listMsg:
 		cmd = m.listed(msg)
 	case peekMsg:
-		if m.peeking == msg.key {
-			m.peeking = ""
+		if m.peeking == (peek{msg.key, msg.senior}) {
+			m.peeking = peek{}
 		}
-		if msg.key == m.selKey {
-			m.screenKey, m.screen, m.screenErr = msg.key, msg.screen, ""
+		if msg.key == m.selKey && msg.senior == (m.tab == tabSenior) {
+			m.screenKey, m.screenSenior, m.screen, m.screenErr = msg.key, msg.senior, msg.screen, ""
 			if msg.err != nil {
 				m.screenErr = msg.err.Error()
 			}
@@ -260,10 +301,20 @@ func (m *model) listed(msg listMsg) tea.Cmd {
 	if m.listFailed {
 		m.status, m.listFailed = "", false
 	}
-	before := m.selKey
+	before, ran := m.selKey, m.seniorRunning()
 	m.setSnapshot(msg.snap)
 	if m.selKey != before {
 		return m.peekCmd()
+	}
+	switch runs := m.seniorRunning(); {
+	case runs && !ran: // a review of the selected task started: show it
+		if m.tab != tabSenior {
+			m.tab, m.autoSenior = tabSenior, true
+		}
+		m.returnAt = time.Time{}
+		return m.peekCmd()
+	case ran && !runs && m.autoSenior:
+		m.returnAt = m.now().Add(seniorLinger)
 	}
 	return nil
 }

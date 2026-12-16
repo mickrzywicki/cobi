@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func TestSelection(t *testing.T) {
 	if m.sel != 0 {
 		t.Fatal("moved above the first task")
 	}
-	m.peeking = ""
+	m.peeking = peek{}
 	if cmd := press(m, "down"); m.selKey != "gnome-windows/small-info-on-icon" || cmd == nil {
 		t.Fatalf("selected %q, peek %v", m.selKey, cmd != nil)
 	}
@@ -116,10 +117,18 @@ func TestPeekOnlyOnTheLiveTab(t *testing.T) {
 	if m.tab != tabActivity || m.peekCmd() != nil {
 		t.Error("peek on the activity tab")
 	}
+	senior := press(m, "tab")
+	if m.tab != tabSenior || senior == nil {
+		t.Fatal("on senior: read at once")
+	}
+	m.Update(senior())
+	if got := text(m); !strings.Contains(got, "◆ senior review  opus") || strings.Contains(got, "now running") {
+		t.Errorf("senior tab:\n%s", got)
+	}
 	if cmd := press(m, "tab"); m.tab != tabLive || cmd == nil {
 		t.Error("back on live: read at once")
 	}
-	expect(t, calls, "ticketing_app|cobi peek export-csv")
+	expect(t, calls, "ticketing_app|cobi peek export-csv", "ticketing_app|cobi peek export-csv --senior")
 	m.Update(peekMsg{key: "other/task", screen: "stale"})
 	if m.screen == "stale" {
 		t.Error("kept the screen of a task no longer selected")
@@ -486,12 +495,11 @@ func TestListErrorShowsUntilItWorks(t *testing.T) {
 
 func TestPagerAndForeground(t *testing.T) {
 	m, calls := testModel(t)
-	cmd, err := m.be.command(m.tasks[0], "diff")
+	p, err := m.diffPager(m.tasks[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	p := newPager(cmd)
 	p.SetStdout(&out)
 	p.SetStderr(&out)
 	if err := p.Run(); err != nil || !strings.Contains(out.String(), "not applied yet") {
@@ -499,7 +507,7 @@ func TestPagerAndForeground(t *testing.T) {
 	}
 	// The fakes run side by side, so their order in the log is not fixed.
 	got := strings.Join(calls(), "\n")
-	if !strings.Contains(got, "ticketing_app|cobi diff export-csv") || !strings.Contains(got, "|less -R") {
+	if !strings.Contains(got, "ticketing_app|cobi diff export-csv --color") || !strings.Contains(got, "|less -R") {
 		t.Errorf("calls %q", got)
 	}
 
@@ -512,4 +520,92 @@ func TestPagerAndForeground(t *testing.T) {
 	if err := f.Run(); err == nil || !strings.Contains(out.String(), "press Enter") {
 		t.Errorf("%q %v", out.String(), err)
 	}
+}
+
+// listed gives the model a new task list in which the tasks named in running have a senior review.
+func listed(t *testing.T, m *model, running ...string) {
+	t.Helper()
+	s := fixture(t)
+	for i := range s.Tasks {
+		s.Tasks[i].SeniorRunning = slices.Contains(running, s.Tasks[i].ID)
+	}
+	m.Update(listMsg{snap: s})
+}
+
+func TestSeniorTabFollowsTheSelectedTask(t *testing.T) {
+	m, _ := testModel(t)
+	const first, second = "export-csv", "small-info-on-icon"
+	now := time.Unix(testNow, 0)
+	m.now = func() time.Time { return now }
+	after := func(d time.Duration) {
+		now = now.Add(d)
+		m.Update(tickMsg(now))
+	}
+	onTab := func(want tab, when string) {
+		t.Helper()
+		if m.tab != want {
+			t.Fatalf("%s: tab %d, want %d", when, m.tab, want)
+		}
+	}
+
+	listed(t, m, second)
+	onTab(tabLive, "a review of another task")
+	if m.sel != 0 {
+		t.Fatal("the selection moved")
+	}
+
+	listed(t, m, first, second)
+	onTab(tabSenior, "a review of the selected task")
+	after(time.Minute)
+	onTab(tabSenior, "while it runs")
+	listed(t, m)
+	after(4 * time.Second)
+	onTab(tabSenior, "4 s after the end")
+	after(time.Second)
+	onTab(tabLive, "5 s after the end")
+
+	// Another run within the 5 s: stay, and count again from its end.
+	listed(t, m, first)
+	listed(t, m)
+	after(3 * time.Second)
+	listed(t, m, first)
+	after(time.Minute)
+	onTab(tabSenior, "a second run")
+	listed(t, m)
+	after(5 * time.Second)
+	onTab(tabLive, "after the second run")
+
+	for name, keys := range map[string][]string{
+		"the tab was changed":  {"tab", "tab", "tab"},
+		"the task was changed": {"down", "up"},
+	} {
+		for _, during := range []bool{true, false} { // during the run, or in the 5 s after it
+			listed(t, m, first)
+			if during {
+				press(m, keys...)
+			}
+			listed(t, m)
+			if !during {
+				press(m, keys...)
+			}
+			after(time.Minute)
+			onTab(tabSenior, name)
+			press(m, "tab") // back to live
+			onTab(tabLive, name)
+		}
+	}
+
+	// On the senior tab by hand: no switch, so no return.
+	press(m, "tab", "tab")
+	listed(t, m, first)
+	listed(t, m)
+	after(time.Minute)
+	onTab(tabSenior, "opened by hand")
+
+	// Selecting a task whose review already runs shows nothing by itself.
+	press(m, "tab")
+	listed(t, m, second)
+	press(m, "down")
+	listed(t, m, second)
+	onTab(tabLive, "a review that was already running")
 }

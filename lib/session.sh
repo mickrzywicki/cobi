@@ -196,7 +196,7 @@ cmd_rm() {
   [[ ${2:-} == "" || $2 == --force ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
   # Its clone has files locked by coi while the review runs.
-  ! kill -0 "$(cat "$T/senior.lock/pid" 2>/dev/null)" 2>/dev/null || die "a senior review of '$1' is running: wait for it (about a minute), then retry"
+  ! senior_running || die "a senior review of '$1' is running: wait for it (about a minute), then retry"
   if [[ -z ${2:-} ]]; then
     fetch_agent || die "cannot read agent branch; use --force to drop the task"
     git -C "$TOP" diff --quiet "$REF/applied" "$REF/agent" \

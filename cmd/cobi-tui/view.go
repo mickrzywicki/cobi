@@ -44,6 +44,9 @@ func fit(s string, w int) string {
 	return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s)))
 }
 
+// wrapTo breaks a line into lines of at most w columns.
+func wrapTo(s string, w int) []string { return strings.Split(lipgloss.Wrap(s, w, ""), "\n") }
+
 // box draws a bordered pane of exactly w by h, with its title in the top border.
 func box(title string, lines []string, w, h int, border lipgloss.Style) []string {
 	title = cut(title, w-6)
@@ -192,64 +195,88 @@ func age(minutes *int) string {
 	return fmt.Sprintf("%dh", *minutes/60)
 }
 
+// tasksPane lists the tasks, each with as many lines as it needs. A list taller than the pane scrolls by
+// whole tasks: as many above the selected one as leave that one whole on screen.
 func (m *model) tasksPane(w, h int) []string {
-	inner := w - 4
+	inner, rows := w-4, h-2
 	var lines []string
 	if len(m.tasks) == 0 {
 		lines = []string{muted.Render("no tasks yet. In a project:"), bright.Render("cobi new <id>")}
-	}
-	visible := max(1, (h-2)/2)
-	first := max(0, m.sel-visible+1)
-	now := m.now().Unix()
-	for i := first; i < len(m.tasks) && i < first+visible; i++ {
-		t := m.tasks[i]
-		symbol, label, style := look(t.State)
-		mark, name := "  ", bright
-		if i == m.sel {
-			mark, name = accent.Render("▸ "), bright.Bold(true)
+	} else {
+		now := m.now().Unix()
+		blocks := make([][]string, len(m.tasks))
+		for i, t := range m.tasks {
+			blocks[i] = m.taskLines(t, i == m.sel, now, inner)
 		}
-		head := mark + style.Render(symbol) + " " + name.Render(clean(t.ID, 40))
-		gap := max(2, 24-lipgloss.Width(head))
-		lines = append(lines, head+strings.Repeat(" ", gap)+faint.Render(clean(t.Project, 60)))
-
-		parts := []string{style.Render(label)}
-		add := func(s string) {
-			if s != "" {
-				parts = append(parts, faint.Render(s))
+		first, used := m.sel, len(blocks[m.sel])
+		for first > 0 && used+1+len(blocks[first-1]) <= rows {
+			first--
+			used += 1 + len(blocks[first])
+		}
+		for i, b := range blocks[first:] {
+			if i > 0 {
+				lines = append(lines, "")
 			}
+			lines = append(lines, b...)
 		}
-		add(age(t.BeatMin))
-		spark := m.hist.spark(t.key(), now)
-		var window, hint string
-		if t.Window != nil {
-			window = fmt.Sprintf("w%d", *t.Window)
-		}
-		switch t.State {
-		case "gone", "exited", "stopped":
-			hint = "s = start"
-		}
-		detail := func(spark string) string {
-			saved := parts
-			add(spark)
-			add(window)
-			add(hint)
-			s := "    " + strings.Join(parts, faint.Render(" · "))
-			parts = saved
-			return s
-		}
-		second := detail(spark)
-		if lipgloss.Width(second) > inner {
-			second = detail("")
-		}
-		lines = append(lines, second)
 	}
 	return box(accent.Render("tasks"), lines, w, h, line)
 }
 
-// panel is the right pane: the selected task's screen or timeline.
+// taskLines is everything the list says about one task, wrapped to w columns: nothing is cut.
+func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
+	const indent = "    "
+	var lines []string
+	add := func(lead, value string) { // lead: as wide as the indent
+		for _, s := range wrapTo(value, w-len(indent)) {
+			lines = append(lines, lead+s)
+			lead = indent
+		}
+	}
+
+	symbol, label, style := look(t.State)
+	switch { // the state "senior" also means a review is due
+	case t.State == "senior" && t.SeniorRunning:
+		label, style = "senior running", accent.Bold(true)
+	case t.State == "senior":
+		symbol, label = "◇", "senior due"
+	}
+	mark, name := "  ", bright
+	if selected {
+		mark, name = accent.Render("▸ "), bright.Bold(true)
+	}
+	add(mark+style.Render(symbol)+" ", name.Render(clean(t.ID, 500)))
+	add(indent, faint.Render(clean(t.Project, 500)))
+
+	parts := []string{style.Render(label)}
+	part := func(s string) {
+		if s != "" {
+			parts = append(parts, faint.Render(s))
+		}
+	}
+	if t.SeniorRunning && t.State != "senior" {
+		parts = append(parts, accent.Bold(true).Render("◆ senior running"))
+	}
+	part(age(t.BeatMin))
+	part(m.hist.spark(t.key(), now))
+	if t.Window != nil {
+		part(fmt.Sprintf("w%d", *t.Window))
+	}
+	switch t.State {
+	case "gone", "exited", "stopped":
+		part("s = start")
+	}
+	add(indent, strings.Join(parts, faint.Render(" · ")))
+	add(indent, faint.Render(clean(t.Branch, 500)))
+	add(indent, faint.Render("reviewer: ")+muted.Render(reviewer(t.Verdict))+
+		faint.Render(fmt.Sprintf(" · review %d · senior %d", t.Reviews, t.SeniorRuns)))
+	return lines
+}
+
+// panel is the right pane: the selected task's screen, timeline or senior review.
 func (m *model) panel(w, h int) []string {
 	inner, rows := w-4, h-2
-	names := []string{"live", "activity"}
+	names := []string{"live", "activity", "senior"}
 	for i, n := range names {
 		if tab(i) == m.tab {
 			names[i] = accent.Bold(true).Render(n)
@@ -262,7 +289,7 @@ func (m *model) panel(w, h int) []string {
 	if !ok {
 		return box(tabs, nil, w, h, line)
 	}
-	name := cut(clean(t.Project, 60)+"/"+clean(t.ID, 40), max(8, w-6-lipgloss.Width(tabs)-4))
+	name := cut(clean(t.Project, 60)+"/"+clean(t.ID, 40), max(6, w-6-lipgloss.Width(tabs)-4))
 	title := withCounter(bright.Render(name)+line.Render(" ── ")+tabs, t, w-6)
 
 	var lines []string
@@ -271,8 +298,28 @@ func (m *model) panel(w, h int) []string {
 		lines = m.live(t, inner, rows)
 	case tabActivity:
 		lines = m.activity(t, rows)
+	case tabSenior:
+		lines = m.senior(t, inner, rows)
 	}
 	return box(title, lines, w, h, line)
+}
+
+// senior is the log of the last senior review, wrapped, with its end on screen.
+func (m *model) senior(t task, inner, rows int) []string {
+	switch {
+	case m.screenKey != t.key() || !m.screenSenior:
+		return []string{faint.Render("reading…")}
+	case m.screenErr != "":
+		return []string{faint.Render(clean(m.screenErr, 300))}
+	case strings.TrimSpace(m.screen) == "":
+		return []string{faint.Render("nothing in the senior's log yet")}
+	}
+	log := strings.Split(strings.TrimRight(m.screen, "\n"), "\n")
+	var lines []string
+	for i := len(log) - 1; i >= 0 && len(lines) < rows; i-- {
+		lines = append(wrapTo(clean(log[i], maxScreen), inner), lines...)
+	}
+	return lines[max(0, len(lines)-rows):]
 }
 
 // withCounter puts the task's review totals at the right end of a pane title of w columns: shortened,
@@ -317,7 +364,7 @@ func (m *model) live(t task, inner, rows int) []string {
 
 	var screen []string
 	switch {
-	case m.screenKey != t.key():
+	case m.screenKey != t.key() || m.screenSenior:
 		screen = []string{faint.Render("reading…")}
 	case m.screenErr != "":
 		screen = []string{faint.Render(clean(m.screenErr, 300))}
@@ -467,7 +514,7 @@ func (m *model) popup(maxH int) string {
 			{"u", "give the agent the newest main to merge"},
 			{"k", "kill its container (the clone stays)"},
 			{"r", "remove the task: container and clone"},
-			{"tab", "live screen, activity"},
+			{"tab", "live screen, activity, senior"},
 			{"q", "quit"},
 		} {
 			body = append(body, accent.Render(fit(k[0], 7))+muted.Render(k[1]))

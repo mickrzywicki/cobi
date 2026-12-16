@@ -1,0 +1,35 @@
+# Every push to main and every pull request: lint and tests, nothing else. No secrets, read-only token.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Third-party code with the repo checked out: pinned to commits (actions/checkout v7.0.1, actions/setup-go v7.1.0).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck tmux jq bsdextrautils
+      - name: shellcheck
+        run: shellcheck bin/cobi lib/*.sh coi/build.sh box/activity-hook box/claude-auto box/claude-clean box/review-gate box/senior-claude box/status-hook box/statusline
+      - name: gofmt
+        run: test -z "$(gofmt -l cmd)" || { gofmt -l cmd; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: test.sh
+        run: ./test.sh

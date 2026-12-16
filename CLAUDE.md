@@ -39,3 +39,24 @@ terminal UI in Go. README.md is for users; this file is the map for working on t
 - Every container cobi creates lives in the `agents` session of `tmux -L cobi`.
 - A user-facing change updates README.md, docs/instrukcja.md (Polish) and CHANGELOG.md (Unreleased).
 - Bash style: `set -euo pipefail`, small functions, comments only for the why, GNU tools on Linux.
+
+## Commits and pull requests
+
+Every commit message in this repo has this form (the same sections as .github/pull_request_template.md, so a
+one-commit pull request and its merge commit read the same). English, a subject line of at most 72 characters, wrap the
+body at 120:
+
+    <subject: what changed, imperative or "area: what">
+
+    ## Why This Change:
+    The problem or motivation, and context a reader of `git log` needs later.
+
+    ## Summary of Key Changes:
+    - The changes at a high level: commands, files, JSON fields, tests.
+
+    ## Technical Details / Notes:
+    Anything that needs a walkthrough: trade-offs, limits, what was not tested. "None." when there is nothing.
+
+The `##` lines are part of the message: commit with `git commit -m`/`-F`, or with `commit.cleanup=scissors` (git's
+default cleanup in the editor drops lines that start with `#`). An agent writes this form into `.task/commit-msg` too.
+

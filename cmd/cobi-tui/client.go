@@ -44,7 +44,8 @@ type task struct {
 	ContainerStatus string   `json:"container_status"`
 	Window          *int     `json:"window"`
 	Verdict         *verdict `json:"verdict"`
-	SeniorRounds    int      `json:"senior_rounds"`
+	Reviews         int      `json:"reviews"`     // reviewer runs in all
+	SeniorRuns      int      `json:"senior_runs"` // senior reviews in all
 }
 
 type verdict struct {

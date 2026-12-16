@@ -15,8 +15,10 @@ json_task() {
   jq -nc --arg project "$P" --arg id "$1" --arg branch "$BRANCH" --arg state "$(shown_state "$(live_state)")" \
     --argjson beat "$beat" --arg container "$NAME" --arg status "$status" --argjson win "$win" \
     --argjson verdict "$verdict" --argjson rounds "$((10#$rounds))" \
+    --argjson reviews "$(read_count "$D/.task/reviews")" --argjson runs "$(read_count "$T/senior-runs")" \
     '{project: $project, id: $id, branch: $branch, state: $state, beat_min: $beat, container: $container,
-      container_status: $status, window: $win, verdict: $verdict, senior_rounds: $rounds}'
+      container_status: $status, window: $win, verdict: $verdict, senior_rounds: $rounds,
+      reviews: $reviews, senior_runs: $runs}'
 }
 
 # limits of ls --json: the freshest report, plain numbers only; null when there is none.

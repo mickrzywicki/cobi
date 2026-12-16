@@ -16,7 +16,6 @@ type tab int
 const (
 	tabLive tab = iota
 	tabActivity
-	tabReview
 )
 
 type dialogKind int

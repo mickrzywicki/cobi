@@ -116,7 +116,6 @@ func TestPeekOnlyOnTheLiveTab(t *testing.T) {
 	if m.tab != tabActivity || m.peekCmd() != nil {
 		t.Error("peek on the activity tab")
 	}
-	press(m, "tab")
 	if cmd := press(m, "tab"); m.tab != tabLive || cmd == nil {
 		t.Error("back on live: read at once")
 	}

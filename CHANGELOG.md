@@ -4,6 +4,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 
 ## Unreleased
 
+- `cobi-tui`: the "review" tab is gone. The right panel's title line counts the task's reviewer and senior runs in all (`review N · senior M`). Tasks from before this start at 0.
+- `ls --json`: two new fields per task, `reviews` and `senior_runs`.
 - Security: an agent can no longer change coi's config through its clone. `start` and the senior review refuse a `.coi/` that is not the project's own (same as in `main` at the task's base; any at all when the project has none), the senior with a notification. `diff`, `try` and `apply` flag `.coi/`.
 - `build`: inside a project, builds its own image `cobi-<project>`: `coi-default`, shellcheck and the language versions declared on `origin/main` (`.tool-versions`, `mise.toml` `[tools]`, `.ruby-version` and the like, `go.mod`), installed by mise. Only tool names and versions, read and written anew on the host (`lib/versions.py`, needs Python 3.11+), reach the build. That project's agents and senior use it; without it nothing changes. `doctor` in a project warns when there is no image or those files changed since the build, and stays `ready`.
 - `new` and `start` rebuild a project's image first when its versions or `coi/build.sh` changed, and stop if that fails. A project that never ran `build` is not built by itself.

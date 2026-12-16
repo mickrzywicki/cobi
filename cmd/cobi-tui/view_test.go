@@ -18,7 +18,7 @@ func text(m *model) string { return sgr.ReplaceAllString(m.render(), "") }
 // screens calls f with the model showing every tab and every dialog.
 func screens(t *testing.T, m *model, f func(name string)) {
 	t.Helper()
-	for _, tb := range []tab{tabLive, tabActivity, tabReview} {
+	for _, tb := range []tab{tabLive, tabActivity} {
 		m.tab, m.dlg = tb, dialog{}
 		f(fmt.Sprint("tab ", tb))
 	}
@@ -56,7 +56,7 @@ func TestScreenShowsTheData(t *testing.T) {
 	for _, want := range []string{
 		"✻ cobi", "58% ↻1h12m", "31%", "● export-csv", "ticketing_app", "working · 2m", "w3",
 		"⚑ small-info-on-icon", "needs you · just now", "agent gone · 40h · s = start", "○ old-one",
-		"ticketing_app/export-csv ── live │ activity │ review", "esc to interrupt",
+		"ticketing_app/export-csv ── live │ activity ─", "review 3 · senior 1 ─╮", "esc to interrupt",
 		"branch ai/export-csv · reviewer: Ship @ a1b2c3d", "now running: ▶ bundle exec rspec",
 		"export-csv        high  Large container I/O write  ↳ bundle install   (+4 more)",
 		"enter go to window",
@@ -69,9 +69,29 @@ func TestScreenShowsTheData(t *testing.T) {
 	if got := text(m); !strings.Contains(got, "▶ … bundle exec rspec") || !strings.Contains(got, "⚠   high") {
 		t.Errorf("activity:\n%s", got)
 	}
-	press(m, "tab")
-	if got := text(m); !strings.Contains(got, "1 review(s)") {
-		t.Errorf("review:\n%s", got)
+}
+
+// The counter is shortened, then dropped; the title before it stays as it was.
+func TestReviewCounter(t *testing.T) {
+	m, _ := testModel(t)
+	for _, c := range []struct {
+		width int
+		end   string
+	}{
+		{120, "─ review 3 · senior 1 ─╮"},
+		{64, "─ r3 s1 ─╮"},
+		{50, "live │ activity ──╮"},
+	} {
+		m.Update(tea.WindowSizeMsg{Width: c.width, Height: 24})
+		var title string
+		for _, l := range strings.Split(text(m), "\n") {
+			if strings.Contains(l, "live │") {
+				title = l
+			}
+		}
+		if !strings.Contains(title, "ticketing_app/export-csv ── ") || !strings.HasSuffix(title, c.end) {
+			t.Errorf("width %d: %q, want the end %q", c.width, title, c.end)
+		}
 	}
 }
 

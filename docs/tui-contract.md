@@ -18,7 +18,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 {"v":1, "now":int,
  "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
            "container":str, "container_status":str, "window":int|null,
-           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int}],
+           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
 
@@ -26,6 +26,8 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 |---|---|
 | `state` | `working`, `needs_input`, `idle`, `senior`, `stale`, `frozen`, `exited`, `gone`, `stopped` or `starting`; anything else shows as `starting` |
 | `beat_min` | whole minutes since the agent last reported, `null` if unknown |
+| `senior_rounds` | senior reviews with notes in a row; starts over with your next message |
+| `reviews`, `senior_runs` | reviewer and senior runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
 | `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
 | `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
 | `limits.hr` | when the 5 hour window resets |

@@ -185,13 +185,14 @@ bin/cobi-tui          # uses `cobi` from PATH, or $COBI_BIN; no notifications th
 ```
 
 It shows your Claude limits, the tasks with their state and activity of the last 15 minutes, coi's security events (a
-high or critical one opens a popup) and, for the selected task, its live screen, a timeline of its tool calls and the
-review verdict.
+high or critical one opens a popup) and, for the selected task, its live screen (with the reviewer's verdict) or a
+timeline of its tool calls. The top right corner of that panel counts the task's reviews: `review N · senior M`, all
+reviewer and senior runs since it started (`r3 s1` when narrow, nothing when there is no room).
 
 | Key | What it does |
 |---|---|
 | `↑` `↓` | choose a task |
-| `tab` | live screen, activity, review |
+| `tab` | live screen, activity |
 | `enter` | go to the task's window in cobi tmux |
 | `o` | open a window for a running agent that has none |
 | `m` | write the agent a message, `ctrl+s` sends it |

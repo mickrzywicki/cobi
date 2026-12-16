@@ -124,13 +124,14 @@ bin/cobi-tui          # używa `cobi` z PATH albo $COBI_BIN
 ```
 
 Pokazuje limity Claude, taski ze stanem i aktywnością z ostatnich 15 minut, zdarzenia bezpieczeństwa coi (`high` i
-`critical` otwierają okienko) oraz dla wybranego taska: ekran agenta na żywo, oś czasu jego wywołań narzędzi i werdykt
-review.
+`critical` otwierają okienko) oraz dla wybranego taska: ekran agenta na żywo (z werdyktem reviewera) albo oś czasu jego
+wywołań narzędzi. W prawym górnym rogu tego panelu jest licznik `review N · senior M`: ile razy w sumie dla tego taska
+uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, licznika nie ma).
 
 | Klawisz | Działanie |
 |---|---|
 | `↑` `↓` | wybór taska |
-| `tab` | ekran na żywo, aktywność, review |
+| `tab` | ekran na żywo, aktywność |
 | `enter` | przejście do okna taska w tmux cobi |
 | `o` | otwiera okno działającego agenta, który go nie ma |
 | `m` | wiadomość do agenta, `ctrl+s` wysyła |

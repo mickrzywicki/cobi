@@ -146,6 +146,14 @@ out=$(printf '%s\n' 'not json' '{"type":"assistant","message":{"content":[{"type
   '{"type":"user","message":{"content":[{"type":"tool_result","content":"a\nb\nc\nd\ne"}]}}' '{"type":"user","message":{"content":"text"}}' | jq -Rr -f "$R/lib/senior-view.jq")
 check '[[ $out == *"hi]0;pwned"* && $out == *"git log"* && $out == *"+1 lines"* ]]' "senior view renders steps, drops control characters"
 
+# box/review-gate counts every reviewer run. It works in /workspace: a copy pointed at a folder of ours.
+RG=$tmp/rg; git init -q "$RG"; mkdir "$RG/.task"
+sed "s#cd /workspace#cd $RG#" "$R/box/review-gate" > "$tmp/review-gate"
+ran() { printf '{"agent_type":"%s","last_assistant_message":"%s"}' "$1" "${2-Verdict: Ship}" | sh "$tmp/review-gate" verdict; }
+ran reviewer; ran reviewer ''; ran Explore
+check '[[ $(cat "$RG/.task/reviews") == 2 ]]' "review-gate counts reviewer runs, also one without a report, and no other subagent's"
+for bad in 'x[$(id)]' 08 123456; do echo "$bad" > "$RG/.task/reviews"; ran reviewer; check '[[ $(cat "$RG/.task/reviews") == 1 ]]' "review-gate starts over from a bad count: $bad"; done
+
 # Senior review with a stand-in coi: reports what the fresh clone looks like, then a verdict.
 mkdir -p "$tmp/bin"; cat > "$tmp/bin/coi" <<'EOF'
 #!/usr/bin/env bash
@@ -159,7 +167,17 @@ PATH=$tmp/bin:$PATH cobi senior t1 >/dev/null
 check '[[ $(head -1 "$T1/senior.md") == "branch=ai/t1 remotes=0 main=$base head=$tip hooks=no" ]]' "senior gets a fresh clone: agent tip, base as main, no remotes, no agent files"
 check '[[ $(cat "$T1/senior") == "$tip 0" && ! -e $T1/senior-clone && ! -e $T1/senior.lock ]]' "senior LGTM recorded, clone and lock cleaned up"
 printf '{"sha":"%s","ship":true}' "$tip" > "$C/.task/verdict.json"
-check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior skips a commit it already reviewed"
+check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) && $(cat "$T1/senior-runs") == 1 ]]' "auto senior skips a commit it already reviewed, and only a run is counted"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/coi.dead"; printf '#!/bin/sh\necho %s\nexit 1\n' "'{\"type\":\"system\",\"subtype\":\"init\"}'" > "$tmp/bin/coi.limit"
+printf '#!/bin/sh\necho %s\nexit 1\n' "'{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\"}]}}'" > "$tmp/bin/coi.died"
+mv "$tmp/bin/coi" "$tmp/bin/coi.ok"
+cp "$tmp/bin/coi.dead" "$tmp/bin/coi"; chmod +x "$tmp/bin/coi"; PATH=$tmp/bin:$PATH refused cobi senior t1
+check '[[ $(cat "$T1/senior-runs") == 1 ]]' "a senior that never started is not counted"
+cp "$tmp/bin/coi.limit" "$tmp/bin/coi"; PATH=$tmp/bin:$PATH refused cobi senior t1
+check '[[ $(cat "$T1/senior-runs") == 1 ]]' "a senior that failed before its first tool call is not counted"
+cp "$tmp/bin/coi.died" "$tmp/bin/coi"; PATH=$tmp/bin:$PATH refused cobi senior t1
+check '[[ $(cat "$T1/senior-runs") == 2 ]]' "a senior that failed half way is counted"
+mv "$tmp/bin/coi.ok" "$tmp/bin/coi"
 echo d >> "$C/f"; git -C "$C" commit -qam more; tip=$(git -C "$C" rev-parse HEAD)
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior waits for the reviewer's Ship on the new commit"
 printf '{"sha":"%s","ship":true}' "$tip" > "$C/.task/verdict.json"; echo "x 2" > "$T1/senior"
@@ -397,6 +415,7 @@ status() { printf '{"state":"%s","ts":%s}' "$2" "$(date +%s)" > "$(clone "$1")/.
 status login-fix working; status api needs_input; status docs idle
 printf '{"sha":"%s","ship":true}' "$(git -C "$(clone docs)" rev-parse HEAD)" > "$(clone docs)/.task/verdict.json"
 printf '{"h":42.3,"hr":%s,"d":95,"ts":%s}' "$(( $(date +%s) + 3700 ))" "$(date +%s)" > "$(clone api)/.task/limits.json"
+echo 3 > "$(clone docs)/.task/reviews"; echo 1 > "$COBI_STATE/tasks/proj/docs/senior-runs"
 
 # Stand-ins: "old" has no container, login-fix has tmux window 2 and shows $tmp/screen.
 mkdir -p "$tmp/stubs" "$tmp/contract"
@@ -422,9 +441,10 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","container","container_status","id","project","senior_rounds","state","verdict","window"]
+    keys == ["beat_min","branch","container","container_status","id","project","reviews","senior_rounds","senior_runs","state","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
+    and (.reviews | int) and (.senior_runs | int)
     and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
   and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
     and (.hr == null or (.hr | int)) and (.ts | int)))'
@@ -437,6 +457,14 @@ docs senior null RUNNING true
 login-fix working 2 RUNNING null
 old stopped null  null" && $(jq -c ".tasks[] | select(.id == \"old\") | .beat_min" "$tmp/contract/ls.json") == null ]]' "ls --json: states, window, container and verdict"
 check '[[ $(jq -c ".limits | [.h, .d]" "$tmp/contract/ls.json") == "[42.3,95]" ]]' "ls --json: limits"
+check '[[ $(jq -c "[.tasks[] | [.id, .reviews, .senior_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0,0],[\"docs\",3,1],[\"login-fix\",0,0],[\"old\",0,0]]" ]]' "ls --json: review counts, 0 where there is none"
+counted() { front ls --json | jq '.tasks[] | select(.id == "api") | .reviews'; }
+f=$(clone api)/.task/reviews
+for bad in '-1' '12345' '1 2' 'x[$(id)]'; do echo "$bad" > "$f"; check '[[ $(counted) == 0 ]]' "ls --json: review count '$bad' reads as 0"; done
+echo 7 > "$tmp/seven"; ln -sf "$tmp/seven" "$f"; check '[[ $(counted) == 0 ]]' "ls --json ignores a symlinked review count"
+rm "$f"; mkfifo "$f"; check '[[ $(PATH=$tmp/stubs:$PATH timeout 20 "$R/bin/cobi" ls --json | jq ".tasks | length") -ge 4 ]]' "ls --json does not wait on a fifo as review count"
+rm "$f"; printf 08 > "$f"; check '[[ $(counted) == 8 ]]' "ls --json: a count with a leading zero and no newline"
+rm "$f"
 printf '{"h":"#(id)","d":95,"ts":%s}' "$(date +%s)" > "$(clone api)/.task/limits.json"
 printf '{"state":"\\u001b]0;pwned","ts":%s}' "$(date +%s)" > "$(clone old)/.task/status.json"
 out=$(front ls --json)

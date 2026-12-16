@@ -21,6 +21,15 @@ read_verdict() {
   [[ $sha =~ ^[0-9a-f]{40}$ ]]
 }
 
+# The number in $1 (reviewer and senior run totals), 0 when there is none. .task/ is the agent's: never follow a
+# symlink or wait on a fifo, digits only, at most 4.
+read_count() {
+  local n=''
+  [[ -f $1 && ! -L $1 ]] && read -r n < <(dd if="$1" iflag=nofollow,nonblock bs=16 count=1 status=none 2>/dev/null) || true
+  [[ $n =~ ^[0-9]{1,4}$ ]] || n=0
+  echo $((10#$n))
+}
+
 # Sets the caller's last (commit the senior saw) and rounds (reviews with notes in a row). A message from you
 # (review-gate writes .task/asked) starts a new count.
 senior_count() {
@@ -35,7 +44,7 @@ senior_count() {
 cmd_senior() {
   [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/senior-clone tip base own last='' rounds=0 verdict win
+  local auto=${2:-} S=$T/senior-clone tip base own last='' rounds=0 verdict win runs
   [[ -z $auto ]] || senior_due || return 0
   mkdir "$T/senior.lock" 2>/dev/null || die "a senior review of $P/$1 is already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths
@@ -82,8 +91,11 @@ cmd_senior() {
        printf '\n\033[1mreview ended\033[0m, closes in 30 s (or click / press a key)\033[?1000h'
        exec bash -c 'read -rsn1 -t 30'" || true
   fi
+  # Every senior run of the task, for ls --json. Taken back when it failed before Claude used a tool (no container, usage limit): no review started.
+  runs=$(read_count "$T/senior-runs"); echo $((runs + 1)) > "$T/senior-runs"
   coi run -w "$S" --prompt-file "$T/senior-prompt.md" > "$T/senior.jsonl" 2> "$T/senior.log" \
-    || { notify "$P/$1" senior_error "$(win_of "$1")"; die "senior run failed (see $T/senior.log)"; }
+    || { grep -q '"type":"tool_use"' "$T/senior.jsonl" || echo "$runs" > "$T/senior-runs"
+         notify "$P/$1" senior_error "$(win_of "$1")"; die "senior run failed (see $T/senior.log)"; }
   jq -Rr 'fromjson? | objects | select(.type == "result") | .result // empty' "$T/senior.jsonl" > "$T/senior.md"
   senior_count
   [[ -n $auto ]] || rounds=0   # a manual run starts a fresh count

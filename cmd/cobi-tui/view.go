@@ -246,10 +246,10 @@ func (m *model) tasksPane(w, h int) []string {
 	return box(accent.Render("tasks"), lines, w, h, line)
 }
 
-// panel is the right pane: the selected task's screen, timeline or review.
+// panel is the right pane: the selected task's screen or timeline.
 func (m *model) panel(w, h int) []string {
 	inner, rows := w-4, h-2
-	names := []string{"live", "activity", "review"}
+	names := []string{"live", "activity"}
 	for i, n := range names {
 		if tab(i) == m.tab {
 			names[i] = accent.Bold(true).Render(n)
@@ -263,7 +263,7 @@ func (m *model) panel(w, h int) []string {
 		return box(tabs, nil, w, h, line)
 	}
 	name := cut(clean(t.Project, 60)+"/"+clean(t.ID, 40), max(8, w-6-lipgloss.Width(tabs)-4))
-	title := bright.Render(name) + line.Render(" ── ") + tabs
+	title := withCounter(bright.Render(name)+line.Render(" ── ")+tabs, t, w-6)
 
 	var lines []string
 	switch m.tab {
@@ -271,14 +271,20 @@ func (m *model) panel(w, h int) []string {
 		lines = m.live(t, inner, rows)
 	case tabActivity:
 		lines = m.activity(t, rows)
-	case tabReview:
-		lines = []string{
-			faint.Render("branch    ") + bright.Render(clean(t.Branch, 80)),
-			faint.Render("reviewer  ") + bright.Render(reviewer(t.Verdict)),
-			faint.Render("senior    ") + bright.Render(fmt.Sprintf("%d review(s)", t.SeniorRounds)),
-		}
 	}
 	return box(title, lines, w, h, line)
+}
+
+// withCounter puts the task's review totals at the right end of a pane title of w columns: shortened,
+// or left out, when the title leaves no room.
+func withCounter(title string, t task, w int) string {
+	for _, format := range []string{"review %d · senior %d", "r%d s%d"} {
+		counter := fmt.Sprintf(format, t.Reviews, t.SeniorRuns)
+		if gap := w - lipgloss.Width(title) - lipgloss.Width(counter) - 2; gap > 0 {
+			return title + " " + line.Render(strings.Repeat("─", gap)) + " " + faint.Render(counter)
+		}
+	}
+	return title
 }
 
 func reviewer(v *verdict) string {
@@ -461,7 +467,7 @@ func (m *model) popup(maxH int) string {
 			{"u", "give the agent the newest main to merge"},
 			{"k", "kill its container (the clone stays)"},
 			{"r", "remove the task: container and clone"},
-			{"tab", "live screen, activity, review"},
+			{"tab", "live screen, activity"},
 			{"q", "quit"},
 		} {
 			body = append(body, accent.Render(fit(k[0], 7))+muted.Render(k[1]))

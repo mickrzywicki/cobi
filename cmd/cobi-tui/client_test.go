@@ -89,7 +89,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("got %+v", s)
 	}
 	a, gone, stopped := s.Tasks[0], s.Tasks[2], s.Tasks[3]
-	if a.key() != "ticketing_app/export-csv" || *a.BeatMin != 2 || *a.Window != 3 || !a.Verdict.Ship || a.SeniorRounds != 1 {
+	if a.key() != "ticketing_app/export-csv" || *a.BeatMin != 2 || *a.Window != 3 || !a.Verdict.Ship || a.Reviews != 3 || a.SeniorRuns != 1 {
 		t.Errorf("first task: %+v", a)
 	}
 	if gone.Window != nil || gone.Verdict != nil || stopped.BeatMin != nil {
@@ -357,6 +357,14 @@ func TestContractWithCobi(t *testing.T) {
 	}
 	if len(kinds) != 3 {
 		t.Errorf("kinds %v", kinds)
+	}
+}
+
+// A cobi from before the counts: they are 0.
+func TestSnapshotWithoutCounts(t *testing.T) {
+	s, err := parseSnapshot([]byte(`{"v":1,"tasks":[{"project":"p","id":"a","senior_rounds":2}]}`))
+	if err != nil || len(s.Tasks) != 1 || s.Tasks[0].Reviews != 0 || s.Tasks[0].SeniorRuns != 0 {
+		t.Errorf("%+v %v", s.Tasks, err)
 	}
 }
 

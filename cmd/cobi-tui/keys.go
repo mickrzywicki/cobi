@@ -81,7 +81,7 @@ func (m *model) mainKey(key string) tea.Cmd {
 		}
 		return nil
 	case "tab":
-		m.tab = (m.tab + 1) % 3
+		m.tab = (m.tab + 1) % 2
 		return m.peekCmd()
 	case "?":
 		m.dlg = dialog{kind: dlgHelp}

@@ -1,7 +1,8 @@
 # Live view of a senior review for its tmux pane: claude's stream-json events -> readable lines.
-# Input: one raw line per event (jq -R). Container output: control and escape characters are removed.
+# Input: one raw line per event (jq -R). With --argjson plain true (cobi peek --senior): no colors.
+# Container output: control and escape characters are removed.
 def clean: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("[^\\P{C}\\n\\t]"; "");
-def color($c): "\u001b[38;2;\($c)m" + . + "\u001b[0m";
+def color($c): if $ARGS.named.plain then . else "\u001b[38;2;\($c)m" + . + "\u001b[0m" end;
 def short($n): if length > $n then .[:$n] + "…" else . end;
 def accent: color("240;140;106");
 def faint: color("184;181;174");

@@ -18,7 +18,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 {"v":1, "now":int,
  "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
            "container":str, "container_status":str, "window":int|null,
-           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int}],
+           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
 
@@ -28,6 +28,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 | `beat_min` | whole minutes since the agent last reported, `null` if unknown |
 | `senior_rounds` | senior reviews with notes in a row; starts over with your next message |
 | `reviews`, `senior_runs` | reviewer and senior runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
+| `senior_running` | true while a senior review of the task runs (its process is alive); `state` `senior` alone can also mean it is due. A cobi without it counts as false |
 | `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
 | `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
 | `limits.hr` | when the 5 hour window resets |
@@ -60,7 +61,12 @@ Kept running, in any directory, and started again when it ends. Prints one objec
 Run every 1 s for the selected task while its live screen shows, at most 10 s, in `$COBI_PROJECTS/<project>`. Prints the
 agent's screen as plain text. Only the last 64 KB are read.
 
+## `cobi peek <id> --senior`
+
+The same, every 2 s while the senior tab shows. Prints the log of the last senior run as plain text (from the last
+256 KB of its `senior.jsonl`), or `no senior review yet`. Lines may be long: the TUI wraps them.
+
 ## Other commands the TUI runs
 
-These exist already: `cobi start <id> [--resume]`, `say <id>` (message on stdin), `diff <id>`, `rm <id> [--force]` and
+These exist already: `cobi start <id> [--resume]`, `say <id>` (message on stdin), `diff <id> --color` (git colors into the pipe to `less -R`), `rm <id> [--force]` and
 `attach <id>`, `kill <id>` and `sync <id>` (a failure's last line on stderr is shown), all in `$COBI_PROJECTS/<project>`; and `tmux -L cobi`. The TUI runs no `coi`.

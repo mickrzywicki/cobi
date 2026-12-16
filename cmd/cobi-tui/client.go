@@ -46,6 +46,7 @@ type task struct {
 	Verdict         *verdict `json:"verdict"`
 	Reviews         int      `json:"reviews"`     // reviewer runs in all
 	SeniorRuns      int      `json:"senior_runs"` // senior reviews in all
+	SeniorRunning   bool     `json:"senior_running"`
 }
 
 type verdict struct {
@@ -243,14 +244,15 @@ func (c *client) dir(t task) (string, error) {
 	return filepath.Join(c.projects, t.Project), nil
 }
 
-func (c *client) peek(ctx context.Context, t task) (string, error) {
+// peek reads the agent's screen, or with "--senior" the log of the last senior review.
+func (c *client) peek(ctx context.Context, t task, flags ...string) (string, error) {
 	dir, err := c.dir(t)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := poller(ctx, c.cobi, "peek", t.ID)
+	cmd := poller(ctx, c.cobi, append([]string{"peek", t.ID}, flags...)...)
 	cmd.Dir = dir
 	out, err := read(cmd, "cobi peek", maxScreen)
 	return string(out), err

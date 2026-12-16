@@ -123,20 +123,31 @@ cd ~/cobi && go build -o bin/cobi-tui ./cmd/cobi-tui
 bin/cobi-tui          # używa `cobi` z PATH albo $COBI_BIN
 ```
 
-Pokazuje limity Claude, taski ze stanem i aktywnością z ostatnich 15 minut, zdarzenia bezpieczeństwa coi (`high` i
-`critical` otwierają okienko) oraz dla wybranego taska: ekran agenta na żywo (z werdyktem reviewera) albo oś czasu jego
-wywołań narzędzi. W prawym górnym rogu tego panelu jest licznik `review N · senior M`: ile razy w sumie dla tego taska
+Pokazuje limity Claude, listę tasków, zdarzenia bezpieczeństwa coi (`high` i `critical` otwierają okienko) oraz dla
+wybranego taska jedną z trzech zakładek: **live** (ekran agenta na żywo, z werdyktem reviewera), **activity** (oś czasu
+jego wywołań narzędzi) i **senior** (log ostatniego przeglądu seniora, odświeżany co 2 s).
+
+**Lista tasków.** Każdy task ma tyle wierszy, ile potrzebuje, a długie wartości są zawijane, nie obcinane: id, projekt,
+stan (czas od ostatniego sygnału, aktywność z ostatnich 15 minut, numer okna), gałąź oraz werdykt reviewera z licznikami.
+`◇ senior due` znaczy, że przegląd seniora czeka na start, `◆ senior running`, że trwa. Gdy lista jest wyższa niż panel,
+przewija się całymi taskami i wybrany zawsze widać.
+
+**Zakładka senior przełącza się sama.** Gdy rusza przegląd wybranego taska, panel przechodzi na `senior`, a 5 sekund po
+jego końcu wraca na `live`. Nie wraca, jeśli w międzyczasie zmieniłeś zakładkę albo task. Przegląd innego taska niczego
+nie przełącza. Panel tmux obok agenta działa jak dotąd.
+
+W prawym górnym rogu tego panelu jest licznik `review N · senior M`: ile razy w sumie dla tego taska
 uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, licznika nie ma).
 
 | Klawisz | Działanie |
 |---|---|
 | `↑` `↓` | wybór taska |
-| `tab` | ekran na żywo, aktywność |
+| `tab` | zakładki: live, activity, senior |
 | `enter` | przejście do okna taska w tmux cobi |
 | `o` | otwiera okno działającego agenta, który go nie ma |
 | `m` | wiadomość do agenta, `ctrl+s` wysyła |
 | `s` | uruchamia agenta od nowa, pyta, czy kontynuować rozmowę |
-| `d` | `cobi diff` w `less` |
+| `d` | `cobi diff` w `less`, w kolorach |
 | `u` | sync: agent dostaje najnowszy `origin/main` do scalenia (`cobi sync`), najpierw pyta |
 | `k`, `r` | ubicie kontenera, usunięcie taska; oba najpierw pytają |
 | `?`, `q` | pomoc, wyjście |
@@ -262,7 +273,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
 | `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). `apply` wie, co mu przekazano, i nie podaje tego z powrotem jako pracy agenta. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
 | `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
-| `cobi diff <id>` | projekt | nieprzejęte commity i ryzykowne pliki |
+| `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. W terminalu git sam koloruje; `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
 | `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
 | `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto |
@@ -275,7 +286,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel starego okna watch, bez TUI) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
 | `cobi ls --json` | wszędzie | dla frontendów: wszystkie taski i limity jako jeden dokument JSON |
-| `cobi peek <id>` | projekt | dla frontendów: bieżący ekran agenta jako zwykły tekst |
+| `cobi peek <id> [--senior]` | projekt | dla frontendów: bieżący ekran agenta (z `--senior`: log ostatniego przeglądu seniora) jako zwykły tekst |
 | `cobi events [--since <unix-ts>]` | wszędzie | dla frontendów: stany tasków, wywołania narzędzi agenta i zdarzenia bezpieczeństwa, jeden obiekt JSON na linię, aż do ubicia |
 | `cobi tmux` | wszędzie | sesja agentów (poza tmux) albo brakujące okna tasków (w tmux) |
 | `cobi build` | projekt | opcjonalnie: buduje (lub przebudowuje) obraz projektu z jego wersjami języków |

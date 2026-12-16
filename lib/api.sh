@@ -6,19 +6,20 @@
 # One task of ls --json.
 json_task() {
   # shellcheck disable=SC2034  # senior_count also sets last
-  local win beat=null sha='' ship='' last='' rounds=0 verdict=null status=$CS
+  local win beat=null sha='' ship='' last='' rounds=0 verdict=null status=$CS running=false
   win=$(win_of "$1"); [[ $win =~ ^[0-9]+$ ]] || win=null
   [[ $BEAT == - ]] || beat=${BEAT%m}
   [[ $status != - ]] || status=''
   read_verdict && verdict=$(jq -nc --arg sha "$sha" --arg ship "$ship" '{ship: ($ship == "true"), sha: $sha}')
   senior_count
+  ! senior_running || running=true
   jq -nc --arg project "$P" --arg id "$1" --arg branch "$BRANCH" --arg state "$(shown_state "$(live_state)")" \
     --argjson beat "$beat" --arg container "$NAME" --arg status "$status" --argjson win "$win" \
     --argjson verdict "$verdict" --argjson rounds "$((10#$rounds))" \
-    --argjson reviews "$(read_count "$D/.task/reviews")" --argjson runs "$(read_count "$T/senior-runs")" \
+    --argjson reviews "$(read_count "$D/.task/reviews")" --argjson runs "$(read_count "$T/senior-runs")" --argjson running "$running" \
     '{project: $project, id: $id, branch: $branch, state: $state, beat_min: $beat, container: $container,
       container_status: $status, window: $win, verdict: $verdict, senior_rounds: $rounds,
-      reviews: $reviews, senior_runs: $runs}'
+      reviews: $reviews, senior_runs: $runs, senior_running: $running}'
 }
 
 # limits of ls --json: the freshest report, plain numbers only; null when there is none.
@@ -41,9 +42,16 @@ ls_json() {
 }
 
 # The agent's screen as plain text: no control characters, capped in size.
+# --senior: the end of the last senior run's log instead, as its tmux pane shows it, without colors.
 cmd_peek() {
-  [[ $# -eq 1 ]] || usage 1
+  [[ $# -eq 1 || ( $# -eq 2 && $2 == --senior ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
+  if [[ $# -eq 2 ]]; then
+    [[ -f $T/senior.jsonl ]] || { echo "no senior review yet"; return 0; }
+    # A first line cut in half is not JSON, the filter skips it.
+    tail -c 256K "$T/senior.jsonl" | jq -Rr --argjson plain true -f "$R/lib/senior-view.jq"
+    return
+  fi
   local win
   win=$(win_of "$1")
   [[ $win != - ]] || die "no window for $P/$1 (cobi tmux opens one for a running agent)"

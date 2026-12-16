@@ -81,7 +81,8 @@ func (m *model) mainKey(key string) tea.Cmd {
 		}
 		return nil
 	case "tab":
-		m.tab = (m.tab + 1) % 2
+		m.tab = (m.tab + 1) % (tabSenior + 1)
+		m.stay()
 		return m.peekCmd()
 	case "?":
 		m.dlg = dialog{kind: dlgHelp}
@@ -206,12 +207,17 @@ func (m *model) goTo(t task) tea.Cmd {
 }
 
 func (m *model) diff(t task) tea.Cmd {
-	cmd, err := m.be.command(t, "diff")
+	p, err := m.diffPager(t)
 	if err != nil {
 		m.say(err.Error(), true)
 		return nil
 	}
-	return tea.Exec(newPager(cmd), func(err error) tea.Msg { return doneMsg{t, "diff", "", "", err} })
+	return tea.Exec(p, func(err error) tea.Msg { return doneMsg{t, "diff", "", "", err} })
+}
+
+func (m *model) diffPager(t task) (pager, error) {
+	cmd, err := m.be.command(t, "diff", "--color") // git writes into a pipe: it has to be asked
+	return newPager(cmd), err
 }
 
 func (m *model) compose(t task) tea.Cmd {

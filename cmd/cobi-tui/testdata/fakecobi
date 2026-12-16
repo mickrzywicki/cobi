@@ -12,7 +12,7 @@ esac
 case ${1:-} in
   ls) cat "${FAKE_LS:-$here/ls.json}" ;;
   events) cat "${FAKE_EVENTS:-$here/events.jsonl}"; [[ -z ${FAKE_HOLD:-} ]] || { sleep "$FAKE_HOLD" & echo $! > "$FAKE_PID"; wait; } ;;
-  peek) cat "$here/peek.txt" ;;
+  peek) if [[ ${3:-} == --senior ]]; then echo "◆ senior review  opus"; else cat "$here/peek.txt"; fi ;;
   say) cat > "$FAKE_STDIN" ;;
   rm) [[ ${3:-} == --force ]] || { echo "cobi: agent has commits you have not applied (cobi diff $2); --force drops them" >&2; exit 1; } ;;
   diff) echo "== agent commits not applied yet" ;;

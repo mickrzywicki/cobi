@@ -4,6 +4,11 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 
 ## Unreleased
 
+- `cobi-tui`: a third tab, "senior", shows the last senior review live. The panel switches to it when a review of the selected task starts and back to live 5 seconds after it ends, unless you changed the tab or the task meanwhile.
+- `cobi-tui`: the task list gives each task several lines and wraps long values instead of cutting them. `senior due` and `senior running` are now told apart.
+- `cobi-tui`: `d` shows the diff in color. `diff <id> --color` colors it also into a pipe.
+- `peek <id> --senior`: the log of the last senior review as plain text, for frontends.
+- `ls --json`: new field per task, `senior_running`.
 - `cobi-tui`: the "review" tab is gone. The right panel's title line counts the task's reviewer and senior runs in all (`review N · senior M`). Tasks from before this start at 0.
 - `ls --json`: two new fields per task, `reviews` and `senior_runs`.
 - Security: an agent can no longer change coi's config through its clone. `start` and the senior review refuse a `.coi/` that is not the project's own (same as in `main` at the task's base; any at all when the project has none), the senior with a notification. `diff`, `try` and `apply` flag `.coi/`.

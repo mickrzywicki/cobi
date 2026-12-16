@@ -81,6 +81,9 @@ echo dirty > f; refused cobi try t1; git checkout -q f
 echo 'all:' > "$C/Makefile"; ln -s /etc/passwd "$C/link"; mkdir -p "$C/tests"; echo 'import os' > "$C/tests/conftest.py"
 git -C "$C" add -A; git -C "$C" commit -qm risky
 out=$(cobi diff t1)
+esc=$'\e'
+check '[[ $out != *"$esc"* && $(cobi diff t1 --color) == *"$esc["*"m"* ]]' "diff is colored into a pipe only when asked"
+refused cobi diff t1 --nope
 warn=$(sed -n '/review carefully/,/^$/p' <<< "$out")
 check '[[ $warn == *Makefile* && $warn == *120000* && $warn == *tests/conftest.py* ]]' "diff flags risky files (also ones test runners run by themselves) and symlink"
 refused cobi try t1 touch ran </dev/null                 # risky files: asks first
@@ -441,14 +444,15 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","container","container_status","id","project","reviews","senior_rounds","senior_runs","state","verdict","window"]
+    keys == ["beat_min","branch","container","container_status","id","project","reviews","senior_rounds","senior_running","senior_runs","state","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
-    and (.reviews | int) and (.senior_runs | int)
+    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean"
     and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
   and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
     and (.hr == null or (.hr | int)) and (.ts | int)))'
 
+mkdir "$COBI_STATE/tasks/proj/docs/senior.lock"; echo $$ > "$COBI_STATE/tasks/proj/docs/senior.lock/pid"   # a live review
 front ls --json > "$tmp/contract/ls.json"
 check 'jq -e "$LS_SHAPE" "$tmp/contract/ls.json" >/dev/null' "ls --json: version 1 and the contract's fields and types"
 got=$(jq -r '.tasks[] | "\(.id) \(.state) \(.window) \(.container_status) \(.verdict.ship)"' "$tmp/contract/ls.json" | sort)
@@ -458,6 +462,10 @@ login-fix working 2 RUNNING null
 old stopped null  null" && $(jq -c ".tasks[] | select(.id == \"old\") | .beat_min" "$tmp/contract/ls.json") == null ]]' "ls --json: states, window, container and verdict"
 check '[[ $(jq -c ".limits | [.h, .d]" "$tmp/contract/ls.json") == "[42.3,95]" ]]' "ls --json: limits"
 check '[[ $(jq -c "[.tasks[] | [.id, .reviews, .senior_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0,0],[\"docs\",3,1],[\"login-fix\",0,0],[\"old\",0,0]]" ]]' "ls --json: review counts, 0 where there is none"
+check '[[ $(jq -c "[.tasks[] | select(.senior_running) | .id]" "$tmp/contract/ls.json") == "[\"docs\"]" ]]' "ls --json: senior_running while the review's process lives"
+echo 999999999 > "$COBI_STATE/tasks/proj/docs/senior.lock/pid"   # left by a crash
+check '[[ $(front ls --json | jq ".tasks[] | select(.id == \"docs\") | .senior_running") == false ]]' "ls --json: a stale senior lock is not a running review"
+rm -r "$COBI_STATE/tasks/proj/docs/senior.lock"
 counted() { front ls --json | jq '.tasks[] | select(.id == "api") | .reviews'; }
 f=$(clone api)/.task/reviews
 for bad in '-1' '12345' '1 2' 'x[$(id)]'; do echo "$bad" > "$f"; check '[[ $(counted) == 0 ]]' "ls --json: review count '$bad' reads as 0"; done
@@ -480,6 +488,19 @@ check '[[ $(front peek old 2>&1) == *"no window for proj/old"* ]]' "peek says wh
 out=$(front peek login-fix)
 check '[[ $(wc -l <<< "$out") == 200 && $out == *"a b]0;pwnedc"* && -z $(tr -d "\n" <<< "$out" | LC_ALL=C.UTF-8 grep "[[:cntrl:]]") ]]' "peek strips control characters and keeps the last 200 lines"
 check '[[ $(tail -n1 <<< "$out" | wc -c) == 301 ]]' "peek cuts long lines"
+check '[[ $(front peek old --senior) == "no senior review yet" ]]' "peek --senior says when there was no review"
+log=$COBI_STATE/tasks/proj/old/senior.jsonl
+# 300K, so the last 256K start in the middle of the long first line; then escape sequences, raw and in JSON.
+{ printf '{"type":"assistant","message":{"content":[{"type":"text","text":"CUT%0300000d"}]}}\n' 0
+  printf 'not json \033[2J\n'
+  printf '%s\n' '{"type":"system","subtype":"init","model":"opus"}' \
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"a \u001b[31mred\u001b[0m \u001b]0;pwned\u0007 \u202e word"},{"type":"tool_use","name":"Bash","input":{"command":"./test.sh"}}]}}'
+} > "$log"
+out=$(front peek old --senior)
+check '[[ $out == "◆ senior review  opus"* && $out == *"a red ]0;pwned  word"* && $out == *"● Bash ./test.sh"* && $out != *CUT* && $out != *000000* ]]' "peek --senior: the end of the log, the cut first line skipped"
+check '[[ -z $(tr -d "\n" <<< "$out" | LC_ALL=C.UTF-8 grep "[[:cntrl:]]") && $out != *$'"'"'\xe2\x80\xae'"'"'* ]]' "peek --senior has no colors and no control characters"
+check '[[ $(jq -Rr -f "$R/lib/senior-view.jq" < "$log" 2>/dev/null) == *$'"'"'\e[38;2;240;140;106m'"'"'* ]]' "the senior's tmux pane keeps its colors"
+rm "$log"
 # The pane target, on a real tmux: the agent's pane, also with a second one next to it.
 if command -v tmux >/dev/null; then
   tmux -L cobi -f /dev/null new-session -d -s agents -n watch "sleep 30"

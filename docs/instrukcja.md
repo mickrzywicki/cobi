@@ -9,6 +9,53 @@ Instalacja krok po kroku jest w [README](../README.md#install). Na końcu `cobi 
 
 Projekty muszą leżeć bezpośrednio w `~/workspace/<projekt>` (inny katalog: `COBI_PROJECTS`) i mieć `origin`.
 
+### Wersje języków (opcjonalnie, raz na projekt)
+
+```bash
+cd ~/workspace/proj && cobi build     # raz; potem cobi new i start same przebudowują, gdy trzeba
+```
+
+Buduje obraz `cobi-proj`: `coi-default` plus shellcheck plus wersje, które `origin/main` deklaruje w `.tool-versions`,
+`mise.toml` (jego `[tools]`), `.ruby-version`, `.node-version`, `.nvmrc`, `.python-version`, `.go-version`,
+`.java-version` i linii `go` z `go.mod`, instalowane przez mise. Używają go agenci i senior tego projektu; inne
+projekty zostają na `coi-default`. Gdy obraz ma Go projektu, Twoje Go nie jest montowane.
+
+Gdy projekt ma obraz, cobi pilnuje, żeby był aktualny: po zmianie tych wersji (albo `coi/build.sh`) `cobi new` i
+`cobi start` najpierw go przebudowują (kilka minut), a gdy budowanie się nie uda, zatrzymują się. `cobi doctor` w
+projekcie mówi to samo bez budowania. Projekt, w którym nie było `cobi build`, nigdy nie jest budowany sam. Po
+przebudowie `coi-default` uruchom `cobi build` sam: tego nic nie zauważy.
+
+- Do budowania trafiają tylko wersje. cobi czyta te pliki (`lib/versions.py`, parserem TOML z Pythona, więc `cobi build`
+  wymaga Pythona 3.11+ na Twoim komputerze) i pisze nowe, w których są same nazwy narzędzi i wersje. Komentarze i inne
+  tabele `mise.toml` (`[env]`, `[tasks]`, ...) są pomijane. Wszystko inne w `[tools]` lub `.tool-versions` zatrzymuje
+  budowanie: opcje albo tabela narzędzia, szablon, prefiks backendu (`npm:`, `cargo:`, `asdf:<url>`). Pozostałe pliki
+  mają jedną wersję, `.python-version` po jednej w wierszu.
+- Zależności instaluje agent, przez allowlistę sieci. Nazwy, które rejestr mise rozwiązuje do pakietu (`prettier`), nie
+  trafiają do obrazu.
+- Budowanie ma otwartą sieć. Niektóre języki (`php`) to wtyczki mise, które uruchamiają tam własne skrypty.
+- Z kilku wersji jednego narzędzia pierwsza na liście jest domyślnym `node`, `python3` itd.; pozostałe są pod
+  własnymi nazwami (`python3.12`).
+- Programy doinstalowane później przez `pip`, `gem` albo `npm -g` nie są w PATH agenta: `python -m`, `bundle exec`,
+  `npx`.
+
+**Dlaczego skrypt budowania działa jako root:** `coi build` uruchamia go jako root w jednorazowym kontenerze
+budowania, bo instalacja pakietów systemowych (apt) wymaga tam roota. To nie jest root na Twoim komputerze: kontenery coi
+są nieuprzywilejowane, więc root w środku to na hoście zwykłe, nieużywane id użytkownika (idmap Incusa, osobny dla
+każdego kontenera). W samym kontenerze root i `code` to i tak prawie to samo (`code` ma sudo bez hasła): granicą jest
+kontener, tak jak u agentów. Jako root działają tylko stałe kroki cobi (apt, katalog z plikami wersji, linki w
+`/usr/local/bin`); `mise install` z wersjami projektu działa jako `code`, po tym jak `lib/versions.py` je przepisał. Co
+budowanie naprawdę wnosi: pobiera z internetu (pakiety Ubuntu, wersje języków z ich zwykłych źródeł), a to, co
+zainstaluje, trafia do każdego kontenera agenta i seniora tego projektu, więc ufaj temu tak, jak na własnym komputerze. W
+kontenerze budowania nie ma niczego Twojego: kluczy ani tokenów, a z repo tylko nazwy narzędzi i wersje.
+
+### Allowlista sieci
+
+Każdy kontener ma domeny z `coi/config.toml` (Anthropic, npm, PyPI, Go). Projekt dostaje też rejestry pakietów według
+manifestów w katalogu głównym `origin/main`, z tabeli [coi/registries](../coi/registries): `Gemfile` dodaje
+rubygems.org, `Cargo.toml` crates.io i tak dalej. `cobi new` i `cobi start` wypisują, co doszło; senior ma tę samą
+listę. Domeny pochodzą tylko z tabeli, nigdy z plików projektu (prywatny rejestr z `Gemfile` nie zostanie dodany).
+Nowy język dopisujesz w tabeli: nazwa pliku, potem domeny. Każda domena to też droga na zewnątrz dla danych.
+
 ## Układ pracy w tmux
 
 ```bash
@@ -230,6 +277,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi peek <id>` | projekt | dla frontendów: bieżący ekran agenta jako zwykły tekst |
 | `cobi events [--since <unix-ts>]` | wszędzie | dla frontendów: stany tasków, wywołania narzędzi agenta i zdarzenia bezpieczeństwa, jeden obiekt JSON na linię, aż do ubicia |
 | `cobi tmux` | wszędzie | sesja agentów (poza tmux) albo brakujące okna tasków (w tmux) |
+| `cobi build` | projekt | opcjonalnie: buduje (lub przebudowuje) obraz projektu z jego wersjami języków |
 | `coi monitor` / `coi audit` / `coi top` | wszędzie | bezpieczeństwo, zdarzenia, zasoby |
 | `coi kill <nazwa>` | wszędzie | twarde zatrzymanie kontenera |
 
@@ -246,7 +294,7 @@ trwa; uruchamiają go tylko sprawdzenia `cobi watch` (okno 1 z `cobi tmux` ma je
 | Claude „myśli” bez końca, 0 tokenów, a na hoście internet działa (raz po restarcie komputera tak, raz nie) | Docker ustawił w firewallu `FORWARD policy drop` i odciął kontenery Incusa. Patrz [Docker i Incus na jednym komputerze](#docker-i-incus-na-jednym-komputerze). |
 | Ustawienia Claude z hosta (advisor, hooki, wtyczki, MCP, `CLAUDE.md`) nie działają w kontenerze | Tak ma być. cobi ma własną konfigurację, patrz [Konfiguracja Claude tylko dla cobi](#konfiguracja-claude-tylko-dla-cobi). |
 | Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Ktoś zamroził kontener (`coi freeze`, albo `auto_pause_on_high = true` w `coi/config.toml`). Przyczynę pokaże `cobi audit`. Jeśli to fałszywy alarm: `cobi kill <id>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
-| Agent nie może pobrać pakietu albo strony | Domeny nie ma na allowliście. Sprawdź w `coi audit`, potem dopisz ją do `allowed_domains` w `coi/config.toml` (subdomeny wpisuje się osobno). |
+| Agent nie może pobrać pakietu albo strony | Domeny nie ma na allowliście. Sprawdź w `coi audit`, potem dopisz ją do `allowed_domains` w `coi/config.toml` albo, dla projektów z danym manifestem, w `coi/registries` (subdomeny wpisuje się osobno). |
 | Okno agenta zniknęło | Claude się zakończył. Uruchom go ponownie: `cobi start <id>`. |
 | `cobi rm` odmawia | Agent ma commity, których nie przejąłeś: `cobi diff <id>`. Porzucenie ich: `--force`. |
 | Po `cobi kill` (albo `coi kill`) zostały zablokowane pliki w klonie | coi blokuje chronione pliki (`chattr +i`) na czas pracy kontenera, a twarde ubicie pomija ich odblokowanie. `cobi rm` sam uruchamia wtedy pusty kontener na klonie, który je odblokowuje, i kasuje jeszcze raz. |

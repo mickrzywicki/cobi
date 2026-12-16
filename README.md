@@ -10,7 +10,8 @@ over as staged changes and commit it under your own name.
 ![You give a task; an agent writes it in an isolated container, a reviewer and a senior check it; you test it, take it over, commit and push](docs/workflow.svg)
 
 - **No keys in the container.** No SSH agent, no GitHub token, no git remote. The agent cannot push anywhere.
-- **Network allowlist.** Only the Anthropic API and the npm, PyPI and Go module registries, until you add more.
+- **Network allowlist.** Only the Anthropic API, the npm, PyPI and Go module registries and those of your project's
+  other package managers ([table](coi/registries)), until you add more.
 - **Your repo stays yours.** The agent's commits never land on your branches, and cobi never commits or pushes.
 - **Several tasks at once**, side by side in tmux.
 
@@ -51,6 +52,8 @@ cobi doctor
 ```
 
 `cobi doctor` checks everything above and prints a fix for whatever is missing. Go on when it says `ready`.
+
+Optional, once per project: `cobi build` for its language versions, see [Language versions](#language-versions).
 
 Optional: Go 1.27.5 or newer (for example from [mise](https://mise.jdx.dev)) for the terminal UI, see [TUI](#tui). Without
 it cobi shows a simpler task list. The agents get the same Go, read-only, for Go projects.
@@ -107,12 +110,62 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
 | `cobi peek <id>` | for frontends: the agent's current screen as plain text |
 | `cobi events [--since <unix-ts>]` | for frontends: task states, the agent's tool calls and security events, one JSON object a line, until killed |
+| `cobi build` | optional, in a project: build, or rebuild, its image with its [language versions](#language-versions) |
 | `cobi doctor`, `cobi version` | check this machine, show the version |
 
 The JSON is a contract, version 1, with examples in [tests/contract/](tests/contract/). `events` first sends every
 task's state, and the last 20 tool calls and the latest security events of each (with `--since`: all of them from that
 time). It sends nothing when a task is removed: `ls --json` shows that. The state `senior` means a review is due or
 running; only the checks of `cobi watch` start it (`cobi tmux` runs them for you, also with `cobi-tui`).
+
+## Language versions
+
+Containers start from `coi-default`. A project that needs another language, or a certain version, gets its own image:
+
+```bash
+cd ~/workspace/my-app && cobi build     # once; later cobi new and start rebuild it when needed
+```
+
+`cobi-my-app` is `coi-default` plus shellcheck plus the versions that `origin/main` declares in `.tool-versions`,
+`mise.toml` (its `[tools]`), `.ruby-version`, `.node-version`, `.nvmrc`, `.python-version`, `.go-version`,
+`.java-version` and the `go` line of `go.mod`, installed by [mise](https://mise.jdx.dev). That project's agents and
+senior use it; if it has a Go of its own, yours is not mounted.
+
+Once a project has an image, cobi keeps it current: when those versions (or `coi/build.sh`) change, `cobi new` and
+`cobi start` build it again first, which takes a few minutes, and stop if the build fails. `cobi doctor` in the project
+says the same without building. A project you never ran `cobi build` in is never built by itself. After you rebuild
+`coi-default`, run `cobi build` again yourself: nothing notices that.
+
+- Only versions reach the build. cobi reads these files (`lib/versions.py`, with Python's TOML parser, so `cobi build`
+  needs Python 3.11+ on your machine) and writes new ones with nothing but tool names and versions. Comments and other
+  tables of `mise.toml` (`[env]`, `[tasks]`, ...) are dropped. Anything else in `[tools]` or `.tool-versions` stops the
+  build: options or a table for a tool, a template, a backend prefix (`npm:`, `cargo:`, `asdf:<url>`). The other
+  files hold one version, `.python-version` one a line.
+- Dependencies are installed by the agent, through the [network allowlist](#network-allowlist). Names that
+  [mise's registry](https://mise.jdx.dev/registry.html) resolves to a package (`prettier`) are left out of the image.
+- The build has open network. Some languages (`php`) are mise plugins, which run their own scripts there.
+- Of several versions of a tool, the first listed is the default `node`, `python3` and so on; the others are there
+  under their own names (`python3.12`).
+- Programs installed later with `pip`, `gem` or `npm -g` are not on the agent's PATH: use `python -m`, `bundle exec`,
+  `npx`.
+
+**Why the build script runs as root:** `coi build` runs it as root inside a throwaway build container, because installing
+system packages (apt) needs root there. It is not root on your machine: coi's containers are unprivileged, so root inside
+is an ordinary unused user id on the host (Incus idmap, isolated per container). Inside the container root and `code` are
+much the same anyway (`code` has passwordless sudo): the boundary is the container, as for the agents. Only cobi's fixed
+steps run as root (apt, a directory with the version files, links into `/usr/local/bin`); `mise install` with the
+project's versions runs as `code`, after `lib/versions.py` has rewritten them. What the build does carry: it downloads
+from the internet (Ubuntu packages, language versions from their usual sources), and what it installs ends up in every
+agent's and senior's container of the project, so trust it as you would on your own machine. Nothing of yours is in the
+build container: no keys, no tokens, and of your repo only the tool names and versions.
+
+## Network allowlist
+
+Every container may reach the domains in `coi/config.toml` (Anthropic, npm, PyPI, Go). A project also gets the
+registries of the manifests at the root of its `origin/main`, from [coi/registries](coi/registries): a `Gemfile` adds
+rubygems.org, a `Cargo.toml` crates.io, and so on. `cobi new` and `cobi start` print what was added, and the senior gets
+the same list. Domains come only from that table, never from a project's file, so a private registry named in a
+`Gemfile` is not added.
 
 ## TUI
 
@@ -167,8 +220,12 @@ The reviews use your Claude limits too. They are a quality step, not a security 
 ## Make it yours
 
 - **Rules for the agent:** `box/cobi-CLAUDE.md`. Every agent gets it, plus the project's own `CLAUDE.md`.
-- **Network:** `allowed_domains` in `coi/config.toml`, for example `rubygems.org`. Every domain is also a way out for data.
+- **Network:** `allowed_domains` in `coi/config.toml` for all projects, for example `rubygems.org`, or a line in
+  `coi/registries` for projects with a certain file: the file name, then the domains. Every domain is also a way out
+  for data.
 - **Models:** see the table above.
+- **Tools in the containers:** add them to `coi/build.sh`, then `cobi build` in each project that should have them.
+  Every agent and senior of those projects gets everything in it, so keep it small.
 
 Changes apply from the next start: `/exit` in the agent's window, then `cobi start <id> --resume`. Your own `~/.claude`
 settings, hooks, plugins and MCP servers are neither used nor changed.
@@ -213,7 +270,7 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 | anything after installing or updating | `cobi doctor` |
 | Claude thinks forever at 0 tokens | see "Docker on the same machine" |
 | `Login expired` in a container | `/exit`, then `cobi start <id> --resume`: it gets a fresh copy of the host's login |
-| the agent cannot download something | its domain is not on the allowlist, see "Make it yours" |
+| the agent cannot download something | its domain is not on the allowlist, see "Network allowlist" and "Make it yours" |
 | `frozen` in the task list | the container was paused (`coi freeze`, or `auto_pause_on_high = true`): `cobi audit` says why, `cobi kill <id>` ends it |
 | the senior never starts | window 1 of `cobi tmux` must be running (it runs the checks, also next to `cobi-tui`); their errors: `state/watch-checks.log` |
 
@@ -223,12 +280,12 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 git pull && cobi doctor
 ./test.sh               # offline, needs no coi; COBI_FIXTURES=1 ./test.sh rewrites tests/contract/
 go test ./...           # cobi-tui, against a fake cobi
-shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline
+shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline coi/build.sh
 ```
 
 Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`
 new/start/attach/say/sync/kill/rm, `review.sh` diff/try/apply, `senior.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
-`api.sh` the frontend commands, `doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
+`api.sh` the frontend commands, `image.sh` build (and `versions.py`, which reads version files), `doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
 what the agents run and read. `cmd/cobi-tui/` is the TUI in Go; `go.mod` ignores `state/`, so `go test ./...`
 and `go build ./...` never compile what agents wrote there.
 

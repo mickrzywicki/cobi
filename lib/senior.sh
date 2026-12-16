@@ -71,7 +71,7 @@ cmd_senior() {
   [[ -z $auto ]] || echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
   sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/box/senior-prompt.md" > "$T/senior-prompt.md"
   echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."
-  if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$STATE/coi-senior.toml; fi
+  if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$COI_SENIOR_CONFIG; fi
   : > "$T/senior.jsonl"
   # Live view next to the agent. Ends with this process, then closes after 30 s, a click or a key.
   # shortcut: tail --pid is GNU only, use an end marker in the file when macOS is supported.

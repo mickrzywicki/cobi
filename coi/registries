@@ -1,0 +1,14 @@
+# Package registries per project manifest. A project with that file at the root of origin/main gets the domains on top
+# of the network allowlist in config.toml (which already has npm, PyPI and Go). One line: file name, then domains.
+# Only domains written here are ever added, never one found in a project's file. Each is also a way out for data.
+Gemfile rubygems.org index.rubygems.org
+Cargo.toml crates.io index.crates.io static.crates.io
+# Metadata only: most packages are downloaded from GitHub, which is deliberately not here.
+composer.json repo.packagist.org
+# builds.hex.pm: mix local.hex and mix local.rebar.
+mix.exs hex.pm repo.hex.pm builds.hex.pm
+pubspec.yaml pub.dev
+# plugins*.gradle.org: the Gradle Plugin Portal.
+build.gradle repo.maven.apache.org repo1.maven.org plugins.gradle.org plugins-artifacts.gradle.org
+build.gradle.kts repo.maven.apache.org repo1.maven.org plugins.gradle.org plugins-artifacts.gradle.org
+pom.xml repo.maven.apache.org repo1.maven.org

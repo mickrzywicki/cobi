@@ -18,6 +18,7 @@ cmd_doctor() {
   probe "coi" "install coi (README, step 2)" command -v coi
   probe "Incus access" "log out and back in after installing coi; needs the incus-admin group" incus info
   probe "coi image" "coi build" sh -c 'incus image list coi-default -f csv | grep -q .'
+  image_check
   probe "sudo rule for nft (network allowlist)" "run the coi installer again and accept the nft rule" sudo -n nft list tables
   # Docker's FORWARD drop cuts containers off from the network: Claude then hangs at 0 tokens.
   fwd=$(sudo -n nft list table ip filter 2>/dev/null || true)

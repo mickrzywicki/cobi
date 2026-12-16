@@ -16,7 +16,7 @@ RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|
 
 # Host code; box/ is what goes into the containers.
 # shellcheck source=/dev/null  # check the modules themselves: shellcheck bin/cobi lib/*.sh
-for m in core session review senior watch tmux audit api doctor; do . "$R/lib/$m.sh"; done
+for m in core session review senior watch tmux audit api image doctor; do . "$R/lib/$m.sh"; done
 
 usage() {
   cat <<'EOF'
@@ -40,6 +40,8 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi sync <id>           hand the agent the newest origin/main as a git bundle in its clone, and tell it to merge it
   cobi senior <id>         senior review now (Opus, fresh container + clone); notes go to the agent.
                            cobi watch runs it by itself once the reviewer says Ship
+  cobi build               optional: build this project's image (coi-default, shellcheck, its language versions);
+                           once; new and start then rebuild it when those versions change
   cobi peek <id>           the agent's current screen as plain text, for frontends
 anywhere:
   cobi ls [--json]         all tasks: state, heartbeat, container (--json: for frontends)
@@ -58,7 +60,7 @@ EOF
 
 cmd=${1:-}; [[ $# -gt 0 ]] && shift
 case $cmd in
-  new|start|attach|say|kill|sync|diff|try|apply|rm|senior|ls|peek|watch|tmux|limits|audit|events|doctor|version) "cmd_$cmd" "$@" ;;
+  new|start|attach|say|kill|sync|diff|try|apply|rm|senior|ls|peek|watch|tmux|limits|audit|events|build|doctor|version) "cmd_$cmd" "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage 1 ;;
 esac

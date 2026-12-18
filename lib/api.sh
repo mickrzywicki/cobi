@@ -96,8 +96,8 @@ top_procs() {
   fi
   [[ -n $(container_state "$NAME") ]] || die "no container for $P/$1 (cobi start $1)"
   coi_env
-  out=$(timeout 15 coi top "$NAME" --json -i 1 2>/dev/null | head -c 4194304) && [[ -n $out ]] \
-    || die "coi top $NAME failed or timed out"
+  out=$(timeout 15 coi top "$NAME" --json -i 1 2>/dev/null | head -c 4194304) || die "coi top $NAME failed or timed out"
+  [[ -n $out ]] || die "coi top $NAME printed nothing"
   jq -r --argjson cmdw "$cmdw" '
     def num: type == "number" and . >= 0 and . < 1e12;
     def pad($n): tostring | if length >= $n then . else (" " * ($n - length)) + . end;

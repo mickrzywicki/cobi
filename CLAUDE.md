@@ -10,6 +10,7 @@ terminal UI in Go. README.md is for users; this file is the map for working on t
   `coi_env` (per-project coi config), agent-written status, colors.
 - `lib/session.sh`: new, start, attach, say, rm (incl. the `.coi/` guard). `lib/review.sh`: diff, try, apply.
 - `lib/senior.sh`: senior review (host-started headless Claude on a fresh clone) and `senior_due` for watch.
+- `lib/tester.sh`: `cobi test`: the project's tests on a fresh clone of the agent's work (like the senior), the test command (set or guessed from origin/main), `tester_due` for watch, the red message to the agent.
 - `lib/watch.sh`: ls, watch, notifications. `lib/api.sh`: `ls --json`, `peek`, `events` for frontends.
 - `lib/tmux.sh`: cobi's own tmux server (`tmux -L cobi`, session `agents`). `lib/audit.sh`: coi security events.
 - `lib/image.sh` + `lib/versions.py` + `coi/build.sh` + `coi/registries`: `cobi build`, the per-project image.

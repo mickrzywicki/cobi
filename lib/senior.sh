@@ -1,16 +1,18 @@
 # shellcheck shell=bash
 # Senior review: a fresh headless Claude on a fresh clone, started by the host.
 
-# Cheap check for watch (no git): the reviewer said Ship on a commit the senior has not reviewed yet,
-# no senior run is going on, and the senior has not sent notes back SENIOR_ROUNDS times since your last message.
+# Cheap check for watch (no git): the reviewer said Ship on a commit the senior has not reviewed yet, the tester
+# passed it (or has nothing to run: tester_passed), no senior run or test run is going on, and the senior has not
+# sent notes back SENIOR_ROUNDS times since your last message.
 senior_due() {
   local sha='' ship='' last='' rounds=0
-  [[ ! -d $T/senior.lock ]] && read_verdict || return 1
+  [[ ! -d $T/senior.lock ]] && ! tester_running && read_verdict || return 1
   (( $(cat "$T/senior-auto" 2>/dev/null || echo 0) < SENIOR_AUTO_MAX )) || return 1
   senior_count
   # senior-unreviewed: cmd_senior could not review this Ship: it is for an older commit than the agent's tip (--auto
   # found that), or the commit changes .coi/.
-  [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds < SENIOR_ROUNDS ))
+  [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds < SENIOR_ROUNDS )) \
+    && tester_passed "$sha"
 }
 
 # True while a senior review of the task runs. A lock left by a crash does not count.
@@ -40,6 +42,37 @@ senior_count() {
   [[ $rounds =~ ^[0-9]+$ && ! $D/.task/asked -nt $T/senior ]] || rounds=0
 }
 
+# A fresh repo $1 from your repo's copy of the agent's commits (fsck'd by fetch_agent): no agent config, no remotes.
+# $2 is the commit it takes as $MAIN. Used by the senior review and the tester.
+fresh_clone() {
+  rm_workspace "$1" '' || die "cannot delete the last clone $1 (locked files? lsattr -d $1/.git/hooks)"
+  git init -q -b "$BRANCH" "$1"
+  git -C "$1" fetch -q --no-tags "$TOP" "$REF/agent:refs/senior/tip"
+  git -C "$1" branch -q "$MAIN" "$2"
+  git -C "$1" reset -q --hard refs/senior/tip
+  git -C "$1" update-ref -d refs/senior/tip
+}
+
+# The senior's prompt for commit $1. When the tester passed exactly that commit, the senior is told not to run the tests
+# again. Cut and joined with ${%%}/${#}, not replaced: the command may hold & or \ and bash replaces those.
+senior_prompt() {
+  local text t cmd='' r='' s='' tpl
+  text='Do the tests pass from this clean checkout? Run them if there is an obvious command.'
+  [[ ! -f $T/test-result ]] || read -r r s _ < "$T/test-result" || true
+  [[ ! -f $T/test-command ]] || IFS= read -r cmd < "$T/test-command" || true
+  if [[ $r == pass && $s == "$1" && -n $cmd && $cmd != *[[:cntrl:]]* ]]; then
+    text="The host already ran \`$cmd\` on this exact commit from a clean checkout and it passed: do NOT run the tests again, judge the code."
+  fi
+  tpl=$(sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/box/senior-prompt.md")
+  t=${tpl%%@TESTS@*}
+  printf '%s%s%s\n' "$t" "$text" "${tpl#*@TESTS@}"
+}
+
+# EXIT trap of cmd_senior: an automatic run that stopped before the review started (fetch, clone, merge-base) tells you.
+senior_exit() {
+  [[ -z ${SENIOR_AUTO:-} || -n ${SENIOR_DONE:-} ]] || notify "$P/${T##*/}" senior_dead "$(win_of "${T##*/}")"
+}
+
 # Senior review: one headless Claude (Opus, high effort) in a fresh coi container on a fresh clone of the
 # agent's committed branch. The host starts it, so the agent can neither skip nor steer it.
 # --auto (from watch): only when senior_due and the reviewer's verdict is for the agent's current tip.
@@ -50,40 +83,45 @@ cmd_senior() {
   [[ -z $auto ]] || senior_due || return 0
   mkdir "$T/senior.lock" 2>/dev/null || die "a senior review of $P/$1 is already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths. SENIOR_OWN: set once coi may run on $S.
-  trap "rm_workspace '$S' \"\${SENIOR_OWN:-}\" || true; rm -rf '$T/senior.lock'" EXIT
+  trap "senior_exit; rm_workspace '$S' \"\${SENIOR_OWN:-}\" || true; rm -rf '$T/senior.lock'" EXIT
   echo $$ > "$T/senior.lock/pid"
+  if [[ -n $auto ]]; then
+    # Until it has been reviewed, an automatic run that dies (fetch, clone) is not repeated for this verdict, and it
+    # is counted before anything that can fail. SENIOR_AUTO: senior_exit tells you when no review came of it.
+    read_verdict || sha=''
+    echo "$sha" > "$T/senior-unreviewed"
+    echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
+    SENIOR_AUTO=1
+  fi
   fetch_agent
   tip=$(git -C "$TOP" rev-parse "$REF/agent")
   if [[ -n $auto ]]; then
     read_verdict || sha=''
     verdict=$sha
+    [[ -z $sha ]] || echo "$sha" > "$T/senior-unreviewed"   # the Ship may have changed during the fetch
     if [[ $verdict != "$tip" ]]; then
       # The agent committed after the reviewer's Ship: the senior must not see unreviewed work. Remember this
       # verdict, so it is not due any more (watch would show "senior" for ever), and ask for a review: its Ship starts the senior.
       echo "$verdict" > "$T/senior-unreviewed"
+      echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) - 1 )) > "$T/senior-auto"   # nothing was reviewed
+      SENIOR_DONE=1
       "$R/bin/cobi" say "$1" "Review gate (from cobi): you committed after the reviewer's last Ship (on ${verdict:0:9}; your branch is at ${tip:0:9}), so the senior review cannot start. Run the reviewer subagent on the branch now, fix what is real, and finish as your review gate says." >/dev/null 2>&1 \
         || notify "$P/$1" unreviewed "$(win_of "$1")"
       return 0
     fi
   fi
   base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
-  # Fresh repo from your repo's copy of the agent's commits (fsck'd by fetch_agent): no agent config, no remotes.
-  rm_workspace "$S" '' || die "cannot delete the last senior review's clone $S (locked files? lsattr -d $S/.git/hooks)"
-  git init -q -b "$BRANCH" "$S"
-  git -C "$S" fetch -q --no-tags "$TOP" "$REF/agent:refs/senior/tip"
-  git -C "$S" branch -q "$MAIN" "$base"
-  git -C "$S" reset -q --hard refs/senior/tip
-  git -C "$S" update-ref -d refs/senior/tip
+  fresh_clone "$S" "$base"
   # coi would read the agent's committed .coi/ as config of this workspace. Checked on disk, after the checkout: a
   # .gitattributes of the agent's can change what gets written.
   if ! { own=$(coi_base) && coi_files_ok "$S" "$own"; }; then
     echo "$tip" > "$T/senior-unreviewed"   # not due again for this commit
+    SENIOR_DONE=1
     notify "$P/$1" senior_coi "$(win_of "$1")"
     die "no senior review: .coi in $BRANCH (${tip:0:9}) is not the project's own, and coi would read it as config (cobi diff $1)"
   fi
-  SENIOR_OWN=1
-  [[ -z $auto ]] || echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
-  sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/box/senior-prompt.md" > "$T/senior-prompt.md"
+  SENIOR_OWN=1 SENIOR_DONE=1   # from here on a failure says so itself (senior_error)
+  senior_prompt "$tip" > "$T/senior-prompt.md"
   echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."
   if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$COI_SENIOR_CONFIG; fi
   : > "$T/senior.jsonl"
@@ -105,6 +143,8 @@ cmd_senior() {
   senior_count
   [[ -n $auto ]] || rounds=0   # a manual run starts a fresh count
   verdict=$(grep -Eo '^`*SENIOR VERDICT: (LGTM|CHANGES)' "$T/senior.md" | tail -n1 | grep -Eo 'LGTM|CHANGES' || true)
+  # An automatic run's mark only stops a run that died before its review; a manual run leaves what is there.
+  [[ -z $auto || -z $verdict ]] || rm -f "$T/senior-unreviewed"
   case $verdict in
     LGTM) echo "$tip 0" > "$T/senior"; notify "$P/$1" senior_ok "$(win_of "$1")" ;;
     CHANGES)

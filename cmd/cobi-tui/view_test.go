@@ -58,7 +58,7 @@ func TestScreenShowsTheData(t *testing.T) {
 		"✻ cobi", "58% ↻1h12m", "31%", "● export-csv", "ticketing_app", "working · 2m", "w3",
 		"⚑ small-info-on-icon", "needs you · just now", "agent gone · 40h · s = start", "○ old-one",
 		"ai/small-info-on-icon", "reviewer: no verdict yet · review 0",
-		"ticketing_app/export-csv ── live │ activity │ senior ─", "r3 s1 ─╮", "esc to interrupt",
+		"ticketing_app/export-csv ── live │ activity │ senior ─", "r3 s1 t2 ─╮", "esc to interrupt",
 		"branch ai/export-csv · reviewer: Ship @ a1b2c3d", "now running: ▶ bundle exec rspec",
 		"export-csv        high  Large container I/O write  ↳ bundle install   (+4 more)",
 		"enter go to window",
@@ -80,8 +80,8 @@ func TestReviewCounter(t *testing.T) {
 		width int
 		end   string
 	}{
-		{140, "─ review 3 · senior 1 ─╮"},
-		{71, "─ r3 s1 ─╮"},
+		{140, "─ review 3 · senior 1 · tester 2 ─╮"},
+		{71, "─ r3 s1 t2 ─╮"},
 		{64, "live │ activity │ senior ───────╮"},
 	} {
 		m.Update(tea.WindowSizeMsg{Width: c.width, Height: 24})
@@ -233,7 +233,7 @@ func TestTaskListWrapsAndCutsNothing(t *testing.T) {
 		got := paneText(pane)
 		for _, want := range []string{
 			"▸◆export-csv", x.Project, x.Branch, "seniorrunning·2m·w3",
-			"reviewer:Ship@a1b2c3d·review3·senior1", "s=start",
+			"reviewer:Ship@a1b2c3d·review3·senior1·tester2", "s=start",
 		} {
 			if !strings.Contains(got, strings.ReplaceAll(want, " ", "")) {
 				t.Errorf("width %d: no %q in %q", w, want, got)

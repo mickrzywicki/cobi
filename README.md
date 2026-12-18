@@ -108,6 +108,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi apply <id> --here` | put the conflict markers into your files and resolve them yourself |
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
 | `cobi senior <id>` | run a senior review now |
+| `cobi test <id>` | run the project's tests on the agent's committed work, in a fresh container with the agent's network and image (at most 10 minutes; `x` in `cobi-tui`); [more below](#the-tester). `cobi test --set '<command>'` sets the test command of the project (`''` clears it), `cobi test --show` prints the one that is used |
 | `cobi rm <id> [--force]` | remove the task; refuses while there is work you have not applied |
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
@@ -121,7 +122,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 The JSON is a contract, version 1, with examples in [tests/contract/](tests/contract/). `events` first sends every
 task's state, and the last 20 tool calls and the latest security events of each (with `--since`: all of them from that
 time). It sends nothing when a task is removed: `ls --json` shows that. The state `senior` means a review is due or
-running; only the checks of `cobi watch` start it (`cobi tmux` runs them for you, also with `cobi-tui`).
+running (the tests that come before it count too); only the checks of `cobi watch` start them (`cobi tmux` runs them for you, also with `cobi-tui`).
 
 ## Language versions
 
@@ -195,13 +196,15 @@ of its last senior review.
 
 Each task takes several lines in the list, wrapped to the pane, so nothing is cut: id, project, state (with the time since
 the last heartbeat, the activity of the last 15 minutes and the window), branch, and the reviewer's verdict with the
-review counts. `◇ senior due` means a senior review is waiting to start, `◆ senior running` that one runs.
+review counts (`review N · senior M · tester K`). `◇ senior due` means a senior review is waiting to start, `◆ senior running` that one runs. The tester's
+result is in its state line: `tests ✓`, `tests ✗` or `testing`; the panel names the commit (`tests: pass @ a1b2c3d`).
 
 When a senior review of the selected task starts, the panel switches to the senior tab by itself, and goes back to live 5
 seconds after it ends, unless you changed the tab or the task in the meantime. A review of another task changes nothing.
 
-The top right corner of that panel counts the task's reviews: `review N · senior M`, all
-reviewer and senior runs since it started (`r3 s1` when narrow, nothing when there is no room).
+The top right corner of that panel counts the task's reviews: `review N · senior M · tester K`, all
+reviewer, senior and tester runs since it started (`r3 s1 t2` when narrow, nothing when there is no room). Each task's
+entry has the same counters.
 
 Resources: under the live screen one line shows what the task's container uses, as `cobi top --json` reports it every 5
 seconds (one read at a time; if coi is slow or fails, the numbers just go away after 20 s):
@@ -219,6 +222,7 @@ core; it scales up when the container uses more). In a narrow panel the right en
 | `s` | start its agent again, asks whether to continue the conversation |
 | `d` | `cobi diff` in `less`, in color; in delta when it is installed |
 | `t` | `cobi top`: the processes in its container, busiest first, in `less` |
+| `x` | `cobi test`: the project's tests on its commits, in `less`; the result also shows in its list entry (`tests ✓` green, `tests ✗` red, `testing`) |
 | `p` | freeze its container, or resume it when frozen (asks first). Resuming a task coi's monitoring froze warns you to read the audit pane first |
 | `u` | sync: give the agent the newest `origin/main` to merge (`cobi sync`), asks first |
 | `k`, `r` | kill the container, remove the task; both ask first |
@@ -233,10 +237,48 @@ core; it scales up when the container uses more). In a narrow panel the right en
 | Senior | Opus 5.5, high effort | fresh container, fresh clone | `box/senior-claude`, `box/senior-prompt.md` |
 
 1. When the agent finishes, a hook sends it to the reviewer. It fixes what the reviewer finds, at most 3 rounds.
-2. After the reviewer's "Ship", `cobi watch` starts the senior, who looks at the whole branch and runs the tests. A pane
-   next to the agent shows it live.
+2. After the reviewer's "Ship", `cobi watch` runs the project's tests on that commit (the tester, below). Red: the agent
+   gets the failure and fixes it, no senior looks at that commit, and when the reviewer says "Ship" again the tests run
+   again. At most 2 such failure messages per message of yours; then only you are told.
+3. Green, or no test command: `cobi watch` starts the senior for the same commit, who looks at the whole branch. The
+   tests already passed on it, so the senior does not run them again (without a tester run it is told to). A pane next
+   to the agent shows it live.
    If the agent committed after the reviewer's "Ship", cobi first asks it for a review of those commits.
-3. The senior's notes go to the agent, at most 2 senior reviews per message of yours and 6 per task in all (then only `cobi senior`). Then you are called.
+4. The senior's notes go to the agent, at most 2 senior reviews per message of yours and 6 per task in all (then only `cobi senior`). An automatic senior review that stops before it starts reviewing (fetch, clone, merge-base) is
+   not repeated for that commit: you get "the senior review could not start" and run `cobi senior <id>` by hand. Then you are called.
+
+### The tester
+
+`cobi test <id>` takes the agent's committed branch from your repo (the host never runs git in the agent's clone), makes
+a fresh clone of it, and runs the project's test command there in a fresh container, as `coi run -w <clone> -- bash -c
+'<command>'`: no Claude, the same network allowlist, image and limits as the agent. Go is on `PATH` as for the agent.
+
+- **The command.** Set once per project, inside it: `cobi test --set 'make check'` (kept in cobi's `state/`, never in
+  your repo; `--set ''` clears it, `--show` prints it). Without one, cobi guesses from the files in `origin/main`, never
+  from the agent's branch, in this order: an executable `test.sh` (`./test.sh`), a `Makefile` with a `test:` target
+  (`make test`), a `package.json` with `scripts.test` (`npm ci && npm test` with a `package-lock.json`, else `npm install
+  && npm test`: a fresh clone has no `node_modules`), a `go.mod` (`go test ./...`). It says what it chose. Nothing found:
+  it says how to set one and the result is `no command`.
+- **Time.** At most 10 minutes: coi's `max_duration` ends the run (exit 124), and a `timeout` on the host a minute later
+  is the backstop. The result is then `timeout`.
+- **Result.** `pass`, `fail`, `timeout` or `no command`, with the commit, the time and the exit code, in the task's
+  folder in `state/` (`test-result`; the output is in `test.log`) and in `cobi ls` and `ls --json` (`test`, `test_sha`;
+  `tester_runs` counts the runs).
+  The output is the agent's text: whenever it is shown or sent, control characters are removed and only the last 80 lines
+  of at most 200 characters are kept.
+- **When, by itself.** From the checks of `cobi watch`, before the senior: the reviewer said "Ship" on a commit nobody
+  tested and the agent is idle. Once per commit, not for a commit the senior has already reviewed, never next to a senior review of the task, never more than 6 times per
+  task (after that the senior goes without it). The state `senior` in `cobi ls` and the TUI covers the tests too (`tests
+  running` in the TUI). The senior waits for them: a pass, or `no command`, lets it start for that commit; `fail` and
+  `timeout` do not.
+- **Green:** the senior starts, and its prompt says that the host ran `<command>` on this exact commit and it passed:
+  it must not run the tests again. With no test command it keeps its instruction to run them. When the senior cannot
+  start (its rounds are used up), you get the usual "done" notification. **Red** (`fail` or `timeout`): the agent gets a
+  message `Tests (from cobi): ...` with the command and the cleaned end of the output, fixes and commits; its review
+  gate and the reviewer run again, then the tests, then the senior. At most 2 such messages per message of yours; after
+  that only a notification for you, and no senior for that commit. A run that stops before the tests start (fetch, clone, merge-base)
+  is not repeated for that commit; you get a "tests could not run" notification, and the senior is not held back. A manual `cobi test <id>` only prints and records. A failure is sent only while its commit is still
+  the reviewer's last Ship and you wrote nothing since; otherwise only you are told. A senior review waits for a run.
 
 The reviews use your Claude limits too. They are a quality step, not a security control: read the diff yourself.
 
@@ -313,7 +355,7 @@ shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean 
 ```
 
 Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`
-new/start/attach/say/sync/kill/rm, `review.sh` diff/try/apply, `senior.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
+new/start/attach/say/sync/kill/rm, `review.sh` diff/try/apply, `senior.sh`, `tester.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
 `api.sh` the frontend commands, `image.sh` build (and `versions.py`, which reads version files), `doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
 what the agents run and read. `cmd/cobi-tui/` is the TUI in Go; `go.mod` ignores `state/`, so `go test ./...`
 and `go build ./...` never compile what agents wrote there.

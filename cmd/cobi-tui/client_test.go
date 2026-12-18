@@ -376,3 +376,42 @@ func TestActionsHaveNoTerminal(t *testing.T) {
 		t.Errorf("not a session of its own: %q %v %v", out, err, serr)
 	}
 }
+
+// The tester's result is in ls --json, from the same files that test.sh checks.
+func TestTestFieldsInTheContract(t *testing.T) {
+	data, err := os.ReadFile("../../tests/contract/ls.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := parseSnapshot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, task := range s.Tasks {
+		got[task.ID] = task.Test
+		if task.ID == "docs" && task.TesterRuns != 2 {
+			t.Errorf("docs: tester_runs %d, want 2", task.TesterRuns)
+		}
+		if (task.Test == "none") != (task.TestSHA == "") {
+			t.Errorf("%s: test %q, sha %q", task.ID, task.Test, task.TestSHA)
+		}
+	}
+	want := map[string]string{"api": "running", "docs": "pass", "login-fix": "none", "old": "none"}
+	if len(got) != len(want) {
+		t.Fatalf("tasks %v", got)
+	}
+	for id, test := range want {
+		if got[id] != test {
+			t.Errorf("%s: test %q, want %q", id, got[id], test)
+		}
+	}
+}
+
+// A cobi from before the tester: no result.
+func TestSnapshotWithoutTest(t *testing.T) {
+	s, err := parseSnapshot([]byte(`{"v":1,"tasks":[{"project":"p","id":"a"}]}`))
+	if err != nil || s.Tasks[0].Test != "" || s.Tasks[0].TestSHA != "" || testText(s.Tasks[0]) != "" {
+		t.Errorf("%+v %v", s.Tasks, err)
+	}
+}

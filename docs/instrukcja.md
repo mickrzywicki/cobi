@@ -149,8 +149,10 @@ nie przełącza. Panel tmux obok agenta działa jak dotąd.
 
 **Zasoby.** Pod ekranem live jedna linia pokazuje, ile zużywa kontener taska, według `cobi top --json` co 5 sekund (zawsze jedno odczytanie naraz; gdy coi jest wolne albo zawodzi, liczby po 20 s po prostu znikają, bez komunikatów o błędach): `cpu 140% ▁▃▇█▆  mem 2.1G/8G  disk r 3 w 40 MB/s  net 0.1 MB/s`. Wykres to ostatnie 20 odczytów CPU (100% to jeden rdzeń; przy większym zużyciu skala rośnie). W wąskim panelu prawy koniec linii jest pomijany. Lista tasków pokazuje `cpu 140% 2.1G` w linii stanu każdego taska. Zamrożony task ma `■ frozen` (`frozen by you`, gdy zrobiło to `p`).
 
-W prawym górnym rogu tego panelu jest licznik `review N · senior M`: ile razy w sumie dla tego taska
-uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, licznika nie ma).
+Wynik testera jest w linii stanu taska: `tests ✓`, `tests ✗` albo `testing`; panel podaje commit (`tests: pass @ a1b2c3d`).
+
+W prawym górnym rogu tego panelu jest licznik `review N · senior M · tester K`: ile razy w sumie dla tego taska
+uruchomił się reviewer, senior i tester (w wąskim oknie `r3 s1 t2`, a gdy brak miejsca, licznika nie ma). Te same liczniki ma wpis każdego taska.
 
 | Klawisz | Działanie |
 |---|---|
@@ -162,6 +164,7 @@ uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, 
 | `s` | uruchamia agenta od nowa, pyta, czy kontynuować rozmowę |
 | `d` | `cobi diff` w `less`, w kolorach; w delcie, gdy jest zainstalowana |
 | `t` | `cobi top`: procesy w kontenerze taska, od najbardziej obciążających, w `less` |
+| `x` | `cobi test`: testy projektu na commitach taska, w `less`; wynik widać też na liście (`tests ✓` zielony, `tests ✗` czerwony, `testing`) |
 | `p` | zamraża kontener taska albo go wznawia, gdy jest zamrożony (najpierw pyta). Przy wznawianiu taska zamrożonego przez monitoring coi ostrzega, żeby najpierw zajrzeć do panelu audit |
 | `u` | sync: agent dostaje najnowszy `origin/main` do scalenia (`cobi sync`), najpierw pyta |
 | `k`, `r` | ubicie kontenera, usunięcie taska; oba najpierw pytają |
@@ -195,8 +198,11 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
                    ↓ bramka review (raz na Twoje polecenie)
                  reviewer: /ponytail:ponytail-review ──uwagi──→ Sonnet poprawia (max 3 rundy)
                    ↓ "Verdict: Ship"
-                 Senior Dev: świeży kontener + świeży klon, Opus 5.5 (high), claude -p
-                   ├─ CHANGES → uwagi trafiają do agenta jak `cobi say` → reviewer → senior (max 2 razy)
+                 tester: testy projektu na świeżym klonie (świeży kontener), na tym samym commicie
+                   ├─ czerwone → wynik trafia do agenta (max 2 razy), bez seniora → reviewer → tester
+                   └─ zielone (albo brak polecenia testów)
+                 Senior Dev: świeży kontener + świeży klon, Opus 5.5 (high), claude -p (testy już przeszły: nie uruchamia ich)
+                   ├─ CHANGES → uwagi trafiają do agenta jak `cobi say` → reviewer → tester → senior (max 2 razy)
                    └─ LGTM    → powiadomienie „✓ … is ready” → Twoje `cobi diff`
 ```
 
@@ -207,9 +213,17 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
   - `watch` odpala go, gdy agent jest `idle`, a reviewer powiedział „Ship” na commicie, którego senior jeszcze nie widział. W tym czasie stan tasku to `senior`, a na pasku tmux widać `◆ senior`.
   - Na czas review obok agenta otwiera się panel z podglądem pracy seniora, a 30 sekund po werdykcie sam się zamyka (albo od razu po kliknięciu w niego lub klawiszu). Służy tylko do patrzenia. Pełny raport: `senior.md`, zapis kroków: `senior.jsonl` w katalogu tasku.
   - Uwagi seniora (`SENIOR VERDICT: CHANGES`) zawsze trafiają do agenta, bez wołania Ciebie. Na jedno Twoje polecenie przypadają najwyżej 2 przeglądy seniora. Uwagi z drugiego agent też poprawia i rozlicza w podsumowaniu, ale senior już tego nie sprawdza. Twoja nowa wiadomość do agenta zaczyna liczenie od nowa. Łącznie automatycznych przeglądów jest najwyżej 6 na task, bo agent mógłby podrobić „nową wiadomość” i palić Twoje limity; potem tylko ręcznie: `cobi senior <id>`.
+  - Automatyczny przegląd, który zatrzymał się, zanim zaczął przeglądać (fetch, klon, merge-base), nie jest powtarzany dla tego commita: dostajesz powiadomienie „the senior review could not start” i uruchamiasz `cobi senior <id>` ręcznie.
   - Dostajesz **jedno powiadomienie na końcu**: „is ready” (następny krok: `cobi diff`, `cobi try`) albo „needs your decision” (agent zostawił otwarte uwagi i wyjaśnia je w ostatniej wiadomości; odpowiadasz mu tam).
   - Ręczne `cobi senior <id>` zawsze uruchamia przegląd i zawsze odsyła uwagi (licznik rund liczy od nowa).
 - Gdy rusza senior, nie dostajesz zwykłego „done”. Bez „Ship” od reviewera dostajesz zwykłe „done”.
+
+- **Tester** (`cobi test <id>`, automatycznie z `watch`, po „Ship” reviewera, **przed** seniorem): host robi świeży klon gałęzi agenta z Twojego repo (jak senior: bez gita w klonie agenta, z kontrolą `.coi/`) i uruchamia w nowym kontenerze `coi run -w <klon> -- bash -c '<polecenie>'`: bez Claude, ta sama lista dozwolonych domen, ten sam obraz i limity co u agenta; Go jest w `PATH` jak u agenta.
+  - **Polecenie** ustawiasz raz w projekcie: `cobi test --set 'make check'` (zapis w `state/`, nigdy w repo; `--set ''` kasuje, `--show` pokazuje). Bez tego cobi zgaduje z plików w `origin/main` (nigdy z gałęzi agenta), w tej kolejności: wykonywalny `test.sh`, `Makefile` z celem `test:`, `package.json` z `scripts.test` (`npm ci && npm test` przy `package-lock.json`, inaczej `npm install && npm test`), `go.mod` (`go test ./...`). Mówi, co wybrał. Gdy nic nie znajdzie, mówi, jak ustawić polecenie, a wynik to `no command`.
+  - **Czas:** najwyżej 10 minut. Kończy to coi (`max_duration`, kod 124), a `timeout` na hoście minutę później jest zabezpieczeniem. Wynik: `timeout`.
+  - **Wynik** (`pass`, `fail`, `timeout`, `no command`, commit, czas, kod wyjścia) jest w `test-result` w katalogu tasku, wyjście w `test.log`; widać go w `cobi ls` i `ls --json` (`test`, `test_sha`, `tester_runs`). Wyjście to tekst agenta (jego testy je drukują): gdy jest pokazywane albo wysyłane, usuwane są znaki sterujące i zostaje ostatnie 80 linii po najwyżej 200 znaków.
+  - **Kiedy samo:** z `watch`, po „Ship” reviewera na commicie, którego nikt nie testował, gdy agent jest `idle`: raz na commit, nie dla commita, który senior już przejrzał, nigdy obok przeglądu seniora tego tasku i najwyżej 6 razy na task (potem senior idzie bez testera). Stan `senior` w `cobi ls` i w TUI obejmuje też testy (w TUI `tests running`). Senior na nie czeka: `pass` albo brak polecenia (`no command`) wpuszcza go dla tego commita, `fail` i `timeout` nie.
+  - **Zielone:** rusza senior, a jego polecenie mówi, że host uruchomił `<polecenie>` na dokładnie tym commicie i testy przeszły, więc ma ich nie powtarzać (bez uruchomienia testera dalej każe je uruchomić). Gdy senior nie może ruszyć (wyczerpane rundy), dostajesz zwykłe „done”. **Czerwone** (`fail`, `timeout`): agent dostaje wiadomość `Tests (from cobi): ...` z poleceniem i oczyszczonym końcem wyjścia, poprawia i commituje; jego bramka i reviewer działają od nowa, potem znów testy, potem senior. Najwyżej 2 takie wiadomości na jedną Twoją; potem tylko powiadomienie dla Ciebie i brak seniora dla tego commita. `box/review-gate` traktuje tę wiadomość jak uwagi seniora, nie jak nowe polecenie. Ręczne `cobi test <id>` tylko wypisuje i zapisuje wynik. Porażka trafia do agenta tylko wtedy, gdy jej commit to nadal ostatni „Ship” reviewera i nic od Ciebie nie przyszło; inaczej dostajesz tylko powiadomienie. Przebieg, który zatrzymał się przed startem testów (fetch, klon, merge-base), nie jest powtarzany dla tego commita: dostajesz powiadomienie „tests could not run”, a senior nie jest wstrzymywany.
 
 To kontrola jakości, nie zabezpieczenie: Twój przegląd przez `cobi diff` zostaje obowiązkowy.
 
@@ -297,6 +311,9 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi apply <id> --here` | projekt | znaczniki konfliktu trafiają do Twoich plików, rozwiązujesz je sam |
 | `cobi apply <id> --resolved` | projekt | po `--here` i poprawkach: uznanie zmian za przejęte; odmawia, dopóki w plikach zostały znaczniki konfliktu |
 | `cobi senior <id>` | projekt | przegląd seniora teraz (świeży kontener i klon); uwagi idą do agenta |
+| `cobi test <id>` | projekt | testy projektu na zacommitowanej pracy agenta, w świeżym kontenerze (najwyżej 10 min; `x` w `cobi-tui`) |
+| `cobi test --set '<polecenie>'` | projekt | polecenie testów tego projektu (zapisane w `state/`, nigdy w repo); `''` je kasuje |
+| `cobi test --show` | projekt | pokazuje polecenie, które będzie użyte: Twoje albo zgadnięte z `origin/main` |
 | `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
 | `cobi ls` | wszędzie | tabela tasków |
 | `cobi watch` | wszędzie | awaryjnie, gdy `cobi-tui` się nie zbuduje: prosta tabela na żywo i powiadomienia, bez klawiszy (`Ctrl-C` kończy) |

@@ -1,16 +1,18 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2153  # NAME and the other task globals come from task_of (core.sh)
-# ls and watch: the task table, desktop notifications, the senior start.
+# ls and watch: the task table, desktop notifications, the tester and senior start.
 
 row() {
-  local st=$ST
+  # shellcheck disable=SC2034  # tester_read sets tsha too
+  local st=$ST tres tsha
   [[ $CS != FROZEN ]] || st=frozen   # the agent's last report says working, but nothing runs
-  echo "$P/$1 $BRANCH $st $BEAT $NAME $CS $(win_of "$1")"
+  tester_read
+  echo "$P/$1 $BRANCH $st $BEAT $NAME $CS $(win_of "$1") $tres"
 }
 
 cmd_ls() {
   if [[ ${1:-} == --json ]]; then ls_json; return; fi
-  { echo TASK BRANCH STATE BEAT CONTAINER STATUS WINDOW; each_task row; } | column -t
+  { echo TASK BRANCH STATE BEAT CONTAINER STATUS WINDOW TESTS; each_task row; } | column -t
 }
 
 # GNOME ignores the notification sound hint, so play the sound ourselves.
@@ -50,6 +52,23 @@ notify() {
     senior_coi)  title="⚠ $key: no senior review, .coi changed"; where=
                  body="The agent's commits change coi's config (.coi/). See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi diff ${key#*/}"
                  snd=alarm-clock-elapsed; max=2.1 ;;
+    test_failed) title="⚠ $key: tests still fail"; where=
+                 body="The agent was told the failures $TEST_ROUNDS times and the tests still do not pass. See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi test ${key#*/}, or $T/test.log"
+                 snd=alarm-clock-elapsed; max=2.1 ;;
+    test_error)  title="⚠ $key: the tests could not run"; where=
+                 body="Nothing came of the automatic run (it stopped before the tests started). See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi test ${key#*/}"
+                 snd=alarm-clock-elapsed; max=2.1 ;;
+    test_old)    title="$key: tests failed on an older commit"; where=
+                 body="The agent has moved on (a new commit or a message of yours): the failure was not sent to it. See $T/test.log" ;;
+    test_undelivered) title="⚠ $key: the agent is not running, test failure not sent"; where=
+                 body="Tests failed. See $T/test.log, or: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume"
+                 snd=alarm-clock-elapsed; max=2.1 ;;
+    test_coi)    title="⚠ $key: no tests, .coi changed"; where=
+                 body="The agent's commits change coi's config (.coi/). See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi diff ${key#*/}"
+                 snd=alarm-clock-elapsed; max=2.1 ;;
+    senior_dead) title="⚠ $key: the senior review could not start"; where=
+                 body="Nothing came of the automatic run (it stopped before the review started). Run it by hand: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi senior ${key#*/}"
+                 snd=alarm-clock-elapsed; max=2.1 ;;
     senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log"; snd=alarm-clock-elapsed; max=2.1 ;;
     frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: cobi audit. Kill it: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi kill ${key#*/}"
                  urg=critical; snd=alarm-clock-elapsed; max=2.1; where= ;;
@@ -76,7 +95,8 @@ live_state() {
   local cur=$ST
   [[ $ST == working && $BEAT != - && ${BEAT%m} -ge $STALE_MIN ]] && cur=stale
   [[ $CS == FROZEN ]] && cur=frozen   # coi monitoring paused the container
-  [[ $cur == idle ]] && senior_due && cur=senior   # reviewer said Ship: senior review before you are called
+  # Reviewer said Ship: the tests, then the senior review, before you are called (state senior covers both).
+  [[ $cur == idle ]] && { senior_due || tester_due || tester_running; } && cur=senior
   echo "$cur"
 }
 
@@ -94,8 +114,12 @@ watch_check() {
   # and this round may have read the container's state just before cobi freeze got to it.
   [[ $CS != RUNNING ]] || find "$T/frozen-by-user" -mmin +1 -delete 2>/dev/null || true
   cur=$(live_state)
-  if [[ $ST == idle && $cur == senior ]]; then   # due, and not running yet
-    ( cd "$PROJECTS/$P" && exec "$R/bin/cobi" senior "$1" --auto ) </dev/null >/dev/null 2>&1 &
+  if [[ $ST == idle && $cur == senior ]]; then   # due, and not running yet: the tests first, then the senior
+    if tester_due; then
+      ( cd "$PROJECTS/$P" && exec "$R/bin/cobi" test "$1" --auto ) </dev/null >/dev/null 2>&1 &
+    elif senior_due; then
+      ( cd "$PROJECTS/$P" && exec "$R/bin/cobi" senior "$1" --auto ) </dev/null >/dev/null 2>&1 &
+    fi
   fi
   if [[ ${SEEN[$key]:-} != "$cur" ]]; then
     local win; win=$(win_of "$1")

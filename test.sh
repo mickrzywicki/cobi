@@ -191,7 +191,8 @@ S=$3; { echo "branch=$(git -C "$S" branch --show-current) remotes=$(git -C "$S" 
 echo "${FAKE_VERDICT:-SENIOR VERDICT: LGTM}"; } | jq -Rsc '{type: "result", result: .}'
 EOF
 chmod +x "$tmp/bin/coi"
-T1=$COBI_STATE/tasks/proj/t1; tip=$(git -C "$C" rev-parse HEAD); base=$(git rev-parse origin/main)
+T1=$COBI_STATE/tasks/proj/t1; echo 6 > "$T1/test-auto"   # the tester has had its runs: it does not hold the senior back here
+tip=$(git -C "$C" rev-parse HEAD); base=$(git rev-parse origin/main)
 PATH=$tmp/bin:$PATH cobi senior t1 >/dev/null
 check '[[ $(head -1 "$T1/senior.md") == "branch=ai/t1 remotes=0 main=$base head=$tip hooks=no" ]]' "senior gets a fresh clone: agent tip, base as main, no remotes, no agent files"
 check '[[ $(cat "$T1/senior") == "$tip 0" && ! -e $T1/senior-clone && ! -e $T1/senior.lock ]]' "senior LGTM recorded, clone and lock cleaned up"
@@ -222,7 +223,7 @@ echo "$auto" > "$T1/senior-auto"
 check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* && $(cat "$T1/senior") == "$tip 0" && $(cat "$T1/senior-auto") == $((auto + 1)) ]]' "auto senior runs when due, and is counted"
 old=$tip; echo e >> "$C/f"; git -C "$C" commit -qam unreviewed; tip=$(git -C "$C" rev-parse HEAD)
 echo "x 0" > "$T1/senior"; printf '{"sha":"%s","ship":true}' "$old" > "$C/.task/verdict.json"   # Ship, then one more commit
-due() { T=$T1 D=$C SENIOR_AUTO_MAX=6 SENIOR_ROUNDS=2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; senior_due' _ "$R"; }
+due() { T=$T1 D=$C SENIOR_AUTO_MAX=6 SENIOR_ROUNDS=2 TEST_AUTO_MAX=6 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; senior_due' _ "$R"; }
 check 'due' "a Ship on an older commit looks due before the senior checks the tip"
 PATH=$tmp/bin:$PATH cobi senior t1 --auto >/dev/null 2>&1   # no agent here to ask for the review
 check '! due && [[ $(cat "$T1/senior-unreviewed") == "$old" && $(cat "$T1/senior") == "x 0" ]]' "commits after the Ship: not due any more (no endless senior state), no senior run"
@@ -230,6 +231,309 @@ printf '{"sha":"%s","ship":true}' "$tip" > "$C/.task/verdict.json"
 check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* ]]' "the reviewer's Ship on the new tip starts the senior"
 printf '{"sha":"$(id)","ship":true}' > "$C/.task/verdict.json"
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior ignores a malformed verdict"
+# Tester (lib/tester.sh): the test command of a project, the run in a fresh container (a stand-in coi), the results,
+# the trigger from watch and what goes back to the agent.
+mkdir -p "$tmp/tbin"
+cat > "$tmp/tbin/coi" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == run && $2 == -w && $4 == -- && $5 == bash && $6 == -c ]] || exit 2
+echo "$3|$7" >> "$FAKE_LOG"
+echo "clone head=$(git -C "$3" rev-parse HEAD) branch=$(git -C "$3" branch --show-current) remotes=$(git -C "$3" remote | wc -l)"
+case ${FAKE_TEST:-pass} in
+  pass) echo "all good"; exit 0 ;;
+  fail) echo "FAIL: one test"; exit 1 ;;
+  slow) exec sleep 30 ;;
+  timeout) echo "running..."; exit 124 ;;
+  noisy) printf 'start\033]0;pwned\007 red\xe2\x80\xae\n'; seq 1 300; head -c 500 /dev/zero | tr '\0' x; echo; exit 1 ;;
+esac
+EOF
+# The agent is "running": what cobi say types into its tmux is kept in $FAKE_SAID.
+cat > "$tmp/tbin/incus" <<'EOF'
+#!/bin/sh
+case "$*" in *load-buffer*) { cat; echo; echo '--END--'; } >> "$FAKE_SAID" ;; esac
+exit 0
+EOF
+chmod +x "$tmp/tbin/coi" "$tmp/tbin/incus"
+export FAKE_LOG=$tmp/coi-test.log FAKE_SAID=$tmp/said; : > "$FAKE_LOG"; : > "$FAKE_SAID"
+tcobi() { PATH=$tmp/tbin:$PATH cobi "$@"; }
+
+# The command: set by you (kept in cobi's state), else guessed from origin/main, in this order.
+git init -q --bare "$tmp/tp.git"; git clone -q "$tmp/tp.git" "$COBI_PROJECTS/tp" 2>/dev/null
+TP=$COBI_PROJECTS/tp
+tpush() { git -C "$TP" add -A; git -C "$TP" commit -qm "$1"; git -C "$TP" push -q origin main; }
+guess() { (cd "$TP" && cobi test --show); }
+echo x > "$TP/README"; tpush readme; git -C "$TP" remote set-head origin -a >/dev/null
+check '[[ $(guess) == *"no test command"*"cobi test --set"* ]]' "tester: nothing to guess from says how to set a command"
+printf 'module x\n' > "$TP/go.mod"; tpush go
+check '[[ $(guess) == *"go test ./..."*go.mod* ]]' "tester guesses go test from go.mod"
+echo '{"scripts":{"build":"x"}}' > "$TP/package.json"; tpush pkg
+check '[[ $(guess) == *"go test ./..."* ]]' "tester: a package.json without scripts.test does not count"
+echo '{"scripts":{"test":"jest"}}' > "$TP/package.json"; tpush pkg2
+check '[[ $(guess) == *"npm install && npm test"* ]]' "tester guesses npm test, after npm install in a clone with no node_modules"
+echo '{}' > "$TP/package-lock.json"; tpush lock
+check '[[ $(guess) == *"npm ci && npm test"* ]]' "tester: a lock file makes it npm ci"
+printf '.PHONY: test\ntest-all:\n\ttrue\n' > "$TP/Makefile"; tpush make1
+check '[[ $(guess) == *"npm ci"* ]]' "tester: a Makefile with no test: target does not count"
+printf 'test: build\n\ttrue\n' > "$TP/Makefile"; tpush make2
+check '[[ $(guess) == *"make test"*Makefile* ]]' "tester guesses make test, before npm and go"
+echo 'true' > "$TP/test.sh"; tpush testsh1
+check '[[ $(guess) == *"make test"* ]]' "tester: a test.sh that is not executable does not count"
+git -C "$TP" update-index --chmod=+x test.sh; git -C "$TP" commit -qm exec; git -C "$TP" push -q origin main
+check '[[ $(guess) == *"./test.sh"*"executable test.sh"* ]]' "tester guesses ./test.sh first"
+echo 'echo mine' > "$TP/test.sh"   # not in origin/main: not used
+cobi_tp() { (cd "$TP" && cobi "$@"); }
+out=$(cobi_tp test --set 'make check'); check '[[ $(cobi_tp test --show) == *"make check"*"set with cobi test --set"* && $(cat "$COBI_STATE/test-commands/tp") == "make check" ]]' "tester: --set is used before any guess, and kept in cobi's state"
+check '[[ -z $(git -C "$TP" status --porcelain | grep -v test.sh) ]] && ! git -C "$TP" ls-files | grep -q test-commands' "tester: --set writes nothing into the project"
+(cd "$TP" && refused cobi test --set $'a\nb'); (cd "$TP" && refused cobi test --set "a$(printf '\033')b")
+long=$(head -c 1001 /dev/zero | tr '\0' x); check '! cobi_tp test --set "$long" >/dev/null 2>&1' "tester: --set refuses a command of more than 1000 characters"
+check '[[ $(cat "$COBI_STATE/test-commands/tp") == "make check" ]]' "tester: a command with a newline or a control character is refused, the old one stays"
+cobi_tp test --set '' >/dev/null
+check '[[ ! -e $COBI_STATE/test-commands/tp && $(cobi_tp test --show) == *"./test.sh"* ]]' "tester: --set '' clears it, the guess is back"
+git -C "$TP" checkout -q test.sh
+(cd "$tmp" && refused cobi test --show)
+refused cobi test --set
+(cd "$TP" && refused cobi test x1 --nope)
+
+# A run: fresh clone of the agent's branch, the command in a container, the result next to the task.
+cd "$TP"
+cobi new x1 >/dev/null
+X=$COBI_STATE/tasks/tp/x1; XC=$X/clone
+echo a > "$XC/a"; git -C "$XC" add a; git -C "$XC" commit -qm a; xtip=$(git -C "$XC" rev-parse HEAD)
+out=$(tcobi test x1)
+check '[[ $out == *"result: pass (exit 0)"* && $out == *"all good"* && $out == *"clone head=$xtip branch=ai/x1 remotes=0"* ]]' "test: a fresh clone at the agent's tip, no remotes, and a pass"
+check '[[ $(cut -d" " -f1,2,4 "$X/test-result") == "pass $xtip 0" && $(cut -d" " -f3 "$X/test-result") =~ ^[0-9]+$ ]]' "test: result, commit, time and exit code are written down"
+check '[[ ! -e $X/test-clone && ! -e $X/test.lock && $(<"$X/test.log") == *"all good"* ]]' "test: clone and lock are gone, the log stays"
+check '[[ $(tail -1 "$FAKE_LOG") == "$X/test-clone|"*"./test.sh" && $(tail -1 "$FAKE_LOG") == *"/opt/go/bin"* ]]' "test: runs the guessed command with bash -c in the clone, with the Go of the agents"
+check '[[ $(tcobi ls --json | jq -c ".tasks[] | select(.id == \"x1\") | [.test, .test_sha]") == "[\"pass\",\"$xtip\"]" ]]' "ls --json: test and test_sha"
+check '[[ $(tcobi ls | grep -w x1) == *" pass" ]]' "ls shows the result"
+FAKE_TEST=fail refused tcobi test x1
+check '[[ $(cut -d" " -f1,2,4 "$X/test-result") == "fail $xtip 1" && $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .test") == fail ]]' "test: a failing run is a fail, with its exit code"
+FAKE_TEST=timeout refused tcobi test x1
+check '[[ $(cut -d" " -f1,4 "$X/test-result") == "timeout 124" ]]' "test: exit 124 from coi (max_duration) is a timeout"
+FAKE_TEST=slow COBI_TEST_BACKSTOP=1 refused tcobi test x1
+check '[[ $(cut -d" " -f1,4 "$X/test-result") == "timeout 124" && ! -e $X/test.lock ]]' "test: the host's backstop ends a run that coi did not, as a timeout"
+out=$(FAKE_TEST=noisy tcobi test x1 2>&1 || true)
+check '[[ $out != *$'"'"'\e'"'"'* && $out != *$'"'"'\xe2\x80\xae'"'"'* && $out != *$'"'"'\a'"'"'* && $out != *$'"'"'\n100\n'"'"'* && $out == *$'"'"'\n300\n'"'"'* ]]' "test: the shown log has no control characters and only its end"
+check '[[ $(grep -c "^x\{200\}\$" <<< "$out") == 1 && -z $(grep "^x\{201,\}" <<< "$out") && $(sed -n "/^the end of the output/,\$p" <<< "$out" | wc -l) -le 83 ]]' "test: at most 80 lines of 200 characters"
+check '[[ $(<"$X/test.log") == *$'"'"'\e]0;pwned'"'"'* ]]' "test: the log on disk is kept as it was"
+mkdir "$X/test.lock"; echo $$ > "$X/test.lock/pid"; echo "$xtip" > "$X/test.lock/sha"
+refused tcobi test x1
+check '[[ $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .test") == running ]]' "ls --json: running while the tests' process lives"
+refused cobi rm x1 --force
+echo 999999999 > "$X/test.lock/pid"
+check '[[ $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .test") != running ]]' "ls --json: a stale lock is not a running test"
+tcobi test x1 >/dev/null
+check '[[ $(cut -d" " -f1 "$X/test-result") == pass && ! -e $X/test.lock ]]' "test: a lock left by a crash is taken over"
+mkdir "$X/senior.lock"; echo $$ > "$X/senior.lock/pid"
+refused tcobi test x1                                    # never at the same time as a senior review
+rm -r "$X/senior.lock"
+
+# Not run: the project has no command (the agent's own test.sh does not count).
+cd "$COBI_PROJECTS/proj"
+cobi new nc >/dev/null
+N=$COBI_STATE/tasks/proj/nc; NC=$N/clone
+printf '#!/bin/sh\nexit 0\n' > "$NC/test.sh"; chmod +x "$NC/test.sh"; git -C "$NC" add test.sh; git -C "$NC" commit -qm ts
+ntip=$(git -C "$NC" rev-parse HEAD); lines=$(wc -l < "$FAKE_LOG")
+out=$(tcobi test nc 2>&1) && rc=0 || rc=$?
+check '[[ $rc == 1 && $out == *"no test command"*"cobi test --set"* && $(wc -l < "$FAKE_LOG") == "$lines" && $(cut -d" " -f1,2 "$N/test-result") == "no-command $ntip" ]]' "test: no command from origin/main: says how to set one, runs nothing (not the agent's test.sh)"
+check '[[ $(tcobi ls --json | jq -c ".tasks[] | select(.id == \"nc\") | [.test, .test_sha]") == "[\"none\",null]" ]]' "ls --json: no result is none, test_sha null"
+
+# The order: Ship, tests, senior. tester_due is for watch: a Ship nobody tested, once per commit. senior_due waits for
+# the tests: green or no command lets the senior go, red does not.
+cd "$TP"
+tdue() { T=$X D=$XC TEST_AUTO_MAX=6 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; tester_due' _ "$R"; }
+sdue() { T=$X D=$XC SENIOR_ROUNDS=2 SENIOR_AUTO_MAX=6 TEST_AUTO_MAX=6 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; senior_due' _ "$R"; }
+ship() { printf '{"sha":"%s","ship":%s}' "$1" "${2:-true}" > "$XC/.task/verdict.json"; }
+reset() { rm -rf "$X"/{test-result,test-skipped,test-auto,test-rounds,senior,senior-auto,test.lock,senior.lock,senior-unreviewed} "$XC/.task/asked"; }
+reset
+check '! tdue' "tester due: not without a verdict"
+ship "$xtip" false
+check '! tdue' "tester due: not without the reviewer's Ship"
+ship "$xtip"
+check 'tdue' "tester due: the reviewer said Ship on a commit nobody tested"
+check '! sdue' "senior due: not before the tests ran"
+echo "$xtip 0" > "$X/senior"
+check '! tdue' "tester due: not for a Ship the senior already reviewed (finished before the tester, or a manual senior run)"
+rm "$X/senior"
+mkdir "$X/senior.lock"; echo $$ > "$X/senior.lock/pid"
+check '! tdue' "tester due: not while a senior review runs"
+rm -r "$X/senior.lock"; mkdir "$X/test.lock"; echo $$ > "$X/test.lock/pid"
+check '! tdue && ! sdue' "tester due and senior due: not while tests run"
+echo 999999999 > "$X/test.lock/pid"; rm -r "$X/test.lock"
+echo 6 > "$X/test-auto"
+check '! tdue && sdue' "TEST_AUTO_MAX runs used: no more tests, and the senior goes as before"
+rm "$X/test-auto"
+: > "$FAKE_SAID"; lines=$(wc -l < "$FAKE_LOG")
+tcobi test x1 --auto >/dev/null
+check '[[ $(cut -d" " -f1,2 "$X/test-result") == "pass $xtip" && $(cat "$X/test-auto") == 1 && $(cat "$X/test-runs") -ge 1 && $(wc -l < "$FAKE_LOG") == $((lines + 1)) && ! -s $FAKE_SAID ]]' "test --auto: runs when due, counts the run, tells the agent nothing on a pass"
+check '! tdue && sdue' "green: never twice for one commit, and now the senior is due"
+tcobi test x1 --auto >/dev/null
+check '[[ $(wc -l < "$FAKE_LOG") == $((lines + 1)) ]]' "test --auto: does nothing when it is not due"
+check '[[ $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .tester_runs") == $(cat "$X/test-runs") ]]' "ls --json: tester_runs counts the runs"
+for res in fail timeout; do
+  printf '%s %s 1 1\n' "$res" "$xtip" > "$X/test-result"
+  check '! tdue && ! sdue' "red ($res): no senior for that commit, and no second test run for it"
+done
+printf 'no-command %s 1 0\n' "$xtip" > "$X/test-result"
+check '! tdue && sdue' "no command: the senior goes as before"
+rm -f "$X/test-skipped"   # (the run above wrote it: a run that dies leaves it, a result overrides it)
+printf 'pass %s 1 0\n' "$(git -C "$XC" rev-parse HEAD~1)" > "$X/test-result"
+check 'tdue && ! sdue' "a result for another commit does not count"
+rm "$X/test-result"; echo "$xtip" > "$X/test-skipped"
+check '! tdue && sdue' "a commit the tester cannot test (.coi) does not hold the senior back"
+rm "$X/test-skipped"
+printf 'fail %s 1 1\n' "$xtip" > "$X/test-result"; echo 6 > "$X/test-auto"
+check '! sdue' "red with TEST_AUTO_MAX used: the result for the commit decides, the senior still waits"
+rm "$X/test-auto" "$X/test-result"
+
+echo b >> "$XC/a"; git -C "$XC" commit -qam b; xtip2=$(git -C "$XC" rev-parse HEAD); ship "$xtip2"
+printf 'pass %s 1 0\n' "$xtip" > "$X/test-result"
+check 'tdue && ! sdue' "a new commit, shipped again: tested again, and the senior waits"
+ship "$xtip"; rm -f "$X/test-result"
+: > "$FAKE_LOG"; echo 2 > "$X/test-auto"; tcobi test x1 --auto >/dev/null
+check '[[ ! -s $FAKE_LOG && $(cat "$X/test-skipped") == "$xtip" && ! -e $X/test-result && $(cat "$X/test-auto") == 2 ]]' "test --auto: the agent committed after the Ship: no run, not due again for that verdict"
+check '! tdue' "tester due: not for a verdict that was skipped"
+
+# A commit the tester skips, with the senior unable to start: you are told, as when an agent stops.
+gnotes() { T=$X D=$XC P=tp SENIOR_ROUNDS=2 SENIOR_AUTO_MAX=6 TEST_AUTO_MAX=6 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; . "$1/lib/watch.sh"; N=$2; notify() { echo "$*" > "$N"; }; tester_green x1' _ "$R" "$tmp/notes"; }
+echo "$xtip 2" > "$X/senior"; ship "$xtip2"; rm -f "$tmp/notes"
+gnotes
+check '[[ $(cut -d" " -f1,2 "$tmp/notes") == "tp/x1 ready" ]]' "tester_green: the senior has no rounds left: you are told the work is ready"
+echo "$xtip 0" > "$X/senior"; rm -f "$tmp/notes"; ship "$xtip2"; printf 'pass %s 1 0\n' "$xtip2" > "$X/test-result"
+gnotes
+check '[[ ! -e $tmp/notes ]]' "tester_green: the senior can start: no notification, it will call you"
+rm -f "$X/senior" "$X/test-result"
+
+# The senior is told when the tests passed on exactly its commit.
+sp() { T=$X BRANCH=ai/x1 MAIN=main R=$R bash -c '. "$R/lib/core.sh"; . "$R/lib/senior.sh"; senior_prompt "$1"' _ "$1"; }
+printf 'pass %s 1 0\n' "$xtip" > "$X/test-result"; printf '%s\n' 'make check && echo "a&b \1"' > "$X/test-command"
+out=$(sp "$xtip")
+check '[[ $out == *"The host already ran \`make check && echo \"a&b \\1\"\` on this exact commit from a clean checkout and it passed: do NOT run the tests again, judge the code."* && $out != *@TESTS@* && $out != *"Do the tests pass"* && $out == *"branch \`ai/x1\`"* ]]' "senior prompt: the tests passed on this commit, so do not run them (the command comes through as it is)"
+out=$(sp "$xtip2")
+check '[[ $out == *"Do the tests pass from this clean checkout? Run them if there is an obvious command."* && $out != *"already ran"* ]]' "senior prompt: for another commit it is told to run them"
+printf 'fail %s 1 1\n' "$xtip" > "$X/test-result"; out=$(sp "$xtip")
+check '[[ $out == *"Run them if there is an obvious command"* ]]' "senior prompt: no word of a result that is not a pass"
+printf 'no-command %s 1 0\n' "$xtip" > "$X/test-result"; out=$(sp "$xtip")
+check '[[ $out == *"Run them if there is an obvious command"* ]]' "senior prompt: with no test command the senior keeps its instruction to run them"
+
+# Red: the agent gets the failure, twice per request of yours; then you do.
+rm -f "$X"/{test-result,test-skipped,test-auto,test-rounds}
+tipn() { echo "n$RANDOM" >> "$XC/a"; git -C "$XC" commit -qam n; ship "$(git -C "$XC" rev-parse HEAD)"; }
+said() { grep -c '^--END--$' "$FAKE_SAID" || true; }
+: > "$FAKE_SAID"; tipn
+FAKE_TEST=noisy tcobi test x1 --auto >/dev/null
+msg=$(<"$FAKE_SAID")
+check '[[ $(said) == 1 && $msg == "Tests (from cobi): "*"round 1/2"* && $msg == *"Command: ./test.sh"* && $msg == *"exit code 1"* && $msg == *$'"'"'\n300\n'"'"'* && $msg == *"error of coi or the container"* && $(cat "$X/test-rounds") == 1 ]]' "red: the agent is told (command, result, the end of the output), round 1 of 2"
+check '[[ $msg != *$'"'"'\e'"'"'* && $msg != *$'"'"'\xe2\x80\xae'"'"'* && $msg != *$'"'"'\n100\n'"'"'* && -z $(grep "^x\{201,\}" <<< "$msg") && $msg != *"last time cobi sends"* ]]' "red: the message has no control characters, 80 lines of 200 characters at most"
+check '! tdue' "tester due: not again for the commit that failed"
+: > "$FAKE_SAID"; tipn
+FAKE_TEST=timeout tcobi test x1 --auto >/dev/null
+msg=$(<"$FAKE_SAID")
+check '[[ $(said) == 1 && $msg == *"round 2/2"* && $msg == *"timeout, it ran longer than 10m"* && $msg == *"last time cobi sends you test failures"* && $(cat "$X/test-rounds") == 2 ]]' "red: a timeout is sent too, round 2 of 2 says it is the last"
+: > "$FAKE_SAID"; tipn
+FAKE_TEST=fail tcobi test x1 --auto >/dev/null
+check '[[ $(said) == 0 && $(cat "$X/test-rounds") == 2 && $(cut -d" " -f1 "$X/test-result") == fail ]]' "red: after two rounds only you are told (notification), the agent is not"
+touch -d '1 minute ago' "$X/test-rounds"; touch -d '30 seconds ago' "$XC/.task/asked"; tipn
+FAKE_TEST=fail tcobi test x1 --auto >/dev/null
+check '[[ $(said) == 1 && $(cat "$X/test-rounds") == 1 ]]' "red: a new message from you starts the count again"
+# The agent moved on while the tests ran: a failure of an old commit is not sent.
+: > "$FAKE_SAID"; rm -f "$X/test-rounds"; tipn; old=$(git -C "$XC" rev-parse HEAD)
+printf '#!/usr/bin/env bash\necho "$3|$7" >> "$FAKE_LOG"\ngit -C "$XC" commit -q --allow-empty -m moved; printf %%s "{\\"sha\\":\\"$(git -C "$XC" rev-parse HEAD)\\",\\"ship\\":true}" > "$XC/.task/verdict.json"; exit 1\n' > "$tmp/tbin/coi.moving"
+cp "$tmp/tbin/coi" "$tmp/tbin/coi.real"; cp "$tmp/tbin/coi.moving" "$tmp/tbin/coi"; chmod +x "$tmp/tbin/coi"
+XC=$XC tcobi test x1 --auto >/dev/null
+cp "$tmp/tbin/coi.real" "$tmp/tbin/coi"
+check '[[ $(said) == 0 && ! -e $X/test-rounds && $(cut -d" " -f1,2 "$X/test-result") == "fail $old" ]]' "red: the agent committed and was reviewed while the tests ran: the old failure is not sent to it"
+tipn
+echo 6 > "$X/test-auto"; tipn
+check '! tdue' "tester due: the total cap holds whatever the agent writes into .task/asked"
+
+# The agent is not running: the failure is not lost, nothing is counted.
+printf '#!/bin/sh\ncase "$*" in *pgrep*) exit 1 ;; esac\nexit 0\n' > "$tmp/tbin/incus"
+rm -f "$X"/{test-auto,test-rounds}; rm -f "$XC/.task/asked"; tipn
+FAKE_TEST=fail tcobi test x1 --auto >/dev/null
+check '[[ ! -e $X/test-rounds && $(cut -d" " -f1 "$X/test-result") == fail ]]' "red: an agent that is not running gets nothing, the round is not used up"
+printf '#!/bin/sh\ncase "$*" in *load-buffer*) { cat; echo; echo "--END--"; } >> "$FAKE_SAID" ;; esac\nexit 0\n' > "$tmp/tbin/incus"
+
+# The same through cobi watch (one round at a time): a Ship starts the tests, the senior only follows a green.
+cobi new w1 >/dev/null
+W=$COBI_STATE/tasks/tp/w1; WC=$W/clone
+echo w > "$WC/w"; git -C "$WC" add w; git -C "$WC" commit -qm w; wtip=$(git -C "$WC" rev-parse HEAD)
+mkdir -p "$tmp/wbin"; cp "$tmp/tbin/coi" "$tmp/tbin/incus" "$tmp/wbin/"
+wbox=coi-$(printf %s "$WC" | sha256sum | cut -c1-8)-1
+printf '#!/bin/sh\ncase "$*" in "list -f json") echo %s ;; *load-buffer*) { cat; echo; echo --END--; } >> "$FAKE_SAID" ;; esac\nexit 0\n' "'[{\"name\":\"$wbox\",\"status\":\"Running\",\"last_used_at\":\"$(date -u -d '1 hour ago' +%FT%T).5Z\"}]'" > "$tmp/wbin/incus"
+chmod +x "$tmp/wbin/incus"
+printf '{"state":"idle","ts":%s}' "$(date +%s)" > "$WC/.task/status.json"
+w_watch() { PATH=$tmp/wbin:$PATH timeout 3 "$R/bin/cobi" watch >/dev/null 2>&1 </dev/null || true; }
+printf '{"sha":"%s","ship":true}' "$wtip" > "$WC/.task/verdict.json"; : > "$FAKE_LOG"
+w_watch; sleep 1
+check '[[ $(wc -l < "$FAKE_LOG") == 1 && $(cut -d" " -f1,2 "$W/test-result") == "pass $wtip" && ! -e $W/senior.jsonl ]]' "watch: a Ship of an idle agent starts the tests, not the senior"
+w_watch; sleep 1
+check '[[ $(wc -l < "$FAKE_LOG") == 1 && -e $W/senior.jsonl ]]' "watch: after green the senior starts for that commit, the tests are not run again"
+rm -f "$W/senior.jsonl"; echo w2 >> "$WC/w"; git -C "$WC" commit -qam w2; wtip2=$(git -C "$WC" rev-parse HEAD)
+printf '{"sha":"%s","ship":true}' "$wtip2" > "$WC/.task/verdict.json"; : > "$FAKE_SAID"
+FAKE_TEST=fail w_watch; sleep 1
+check '[[ $(cut -d" " -f1,2 "$W/test-result") == "fail $wtip2" && $(grep -c "^--END--" "$FAKE_SAID") == 1 && $(<"$FAKE_SAID") == "Tests (from cobi): "* ]]' "watch: red goes to the agent"
+w_watch; sleep 1
+check '[[ ! -e $W/senior.jsonl && $(wc -l < "$FAKE_LOG") == 2 ]]' "watch: no senior for a commit whose tests failed, and no second run for it"
+printf '{"state":"working","ts":%s}' "$(date +%s)" > "$WC/.task/status.json"; rm "$W/test-result" "$W/test-skipped" 2>/dev/null || true
+w_watch; sleep 1
+check '[[ $(wc -l < "$FAKE_LOG") == 2 ]]' "watch: never while the agent works"
+# A branch that breaks the clone is not retried for ever: the run is counted before it.
+cobi new x3 >/dev/null
+X3=$COBI_STATE/tasks/tp/x3; git -C "$X3/clone" checkout -q --orphan o; git -C "$X3/clone" commit -qm orphan; git -C "$X3/clone" branch -qM ai/x3
+o=$(git -C "$X3/clone" rev-parse HEAD); printf '{"sha":"%s","ship":true}' "$o" > "$X3/clone/.task/verdict.json"
+tcobi test x3 --auto >/dev/null 2>&1 || true; tcobi test x3 --auto >/dev/null 2>&1 || true   # a second watch round
+check '[[ $(cat "$X3/test-auto") == 1 && ! -e $X3/test.lock && $(cat "$X3/test-skipped") == "$o" && ! -e $X3/test-result ]]' "test --auto: a branch with no common base with main is run once, not on every watch round"
+git -C "$X3/clone" update-ref -d refs/heads/ai/x3; echo 0 > "$X3/test-auto"; rm "$X3/test-skipped"
+tcobi test x3 --auto >/dev/null 2>&1 || true; tcobi test x3 --auto >/dev/null 2>&1 || true
+check '[[ $(cat "$X3/test-auto") == 1 && ! -e $X3/test.lock ]]' "test --auto: a branch the fetch fails on is run once, too"
+check 'sdue_x3() { T=$X3 D=$X3/clone TEST_AUTO_MAX=6 bash -c ". \"\$1/lib/core.sh\"; . \"\$1/lib/senior.sh\"; . \"\$1/lib/tester.sh\"; tester_passed \"\$2\"" _ "$R" "$o"; }; sdue_x3' "a run that died leaves no result: the commit counts as one the tester cannot test"
+# The senior is capped the same way on such a branch (it used to be counted only after the merge-base).
+git -C "$X3/clone" branch -q ai/x3 "$o" 2>/dev/null || git -C "$X3/clone" update-ref refs/heads/ai/x3 "$o"
+rm -f "$X3/senior-auto"; git -C "$X3/clone" checkout -q --orphan o2 2>/dev/null; git -C "$X3/clone" branch -qM ai/x3
+for i in 1 2 3 4 5 6 7 8; do tcobi senior x3 --auto >/dev/null 2>&1 || true; done
+check '[[ $(cat "$X3/senior-auto") == 1 && $(cat "$X3/senior-unreviewed") == "$o" ]]' "senior --auto: a branch that breaks the clone is run once, not on every watch round"
+# An automatic run that ends with no result tells you; the run's own lock does not count as a running test.
+tnote() { T=$X3 P=tp TEST_AUTO=$1 TEST_DONE=$2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; . "$1/lib/watch.sh"; N=$2; notify() { echo "$*" >> "$N"; }; tester_exit' _ "$R" "$tmp/notes2"; }
+rm -f "$tmp/notes2"; tnote 1 ''
+check '[[ $(cut -d" " -f1,2 "$tmp/notes2") == "tp/x3 test_error" ]]' "tester_exit: an automatic run without a result sends test_error"
+rm -f "$tmp/notes2"; tnote 1 1; tnote '' ''
+check '[[ ! -e $tmp/notes2 ]]' "tester_exit: nothing when it had a result, or when you ran it by hand"
+snote() { T=$X3 P=tp SENIOR_AUTO=$1 SENIOR_DONE=$2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/watch.sh"; N=$2; notify() { echo "$*" >> "$N"; }; senior_exit' _ "$R" "$tmp/notes2"; }
+snote 1 ''
+check '[[ $(cut -d" " -f1,2 "$tmp/notes2") == "tp/x3 senior_dead" ]]' "senior_exit: an automatic run that died before it could review sends senior_dead"
+rm -f "$tmp/notes2"; snote 1 1; snote '' ''
+check '[[ ! -e $tmp/notes2 ]]' "senior_exit: nothing once the review ran, or for a manual run"
+mkdir -p "$X3/test.lock"; echo "$$" > "$X3/test.lock/pid"
+check '! T=$X3 bash -c ". \"$R/lib/core.sh\"; . \"$R/lib/tester.sh\"; echo \$\$ > \"\$T/test.lock/pid\"; tester_running"' "tester_running: the process that holds the lock is not another test"
+echo "$$" > "$X3/test.lock/pid"
+check 'T=$X3 bash -c ". \"$R/lib/core.sh\"; . \"$R/lib/tester.sh\"; tester_running"' "tester_running: another live process holding the lock is"
+rm -r "$X3/test.lock"
+cobi rm x3 --force >/dev/null; cobi rm w1 --force >/dev/null
+
+# .coi: coi would read the agent's as config of the clone.
+cobi new x2 >/dev/null
+X2=$COBI_STATE/tasks/tp/x2; mkdir "$X2/clone/.coi"; echo 'x = 1' > "$X2/clone/.coi/config.toml"; git -C "$X2/clone" add .coi; git -C "$X2/clone" commit -qm coi
+: > "$FAKE_LOG"
+out=$(tcobi test x2 2>&1) && rc=0 || rc=$?
+check '[[ $rc != 0 && $out == *"no tests: .coi in ai/x2"* && ! -s $FAKE_LOG && ! -e $X2/test-clone && $(cat "$X2/test-skipped") == $(git -C "$X2/clone" rev-parse HEAD) && $(cat "$X2/senior-unreviewed") == $(cat "$X2/test-skipped") ]]' "test: refuses a committed .coi, like the senior review, and the senior does not alarm a second time"
+
+# The review gate: the tester's message is not a new request of yours.
+RG2=$tmp/rg2; git init -q "$RG2"; mkdir "$RG2/.task"
+sed "s#cd /workspace#cd $RG2#" "$R/box/review-gate" > "$tmp/review-gate2"
+prompt() { : > "$RG2/.task/gated"; rm -f "$RG2/.task/asked"; jq -nc --arg p "$1" '{prompt: $p}' | sh "$tmp/review-gate2" reset; }
+prompt 'Tests (from cobi): the project'"'"'s tests did not pass'
+check '[[ ! -e $RG2/.task/gated && ! -e $RG2/.task/asked ]]' "review-gate: a message from the tester re-arms the gate without starting a new count"
+prompt 'fix the tests please'
+check '[[ ! -e $RG2/.task/gated && -e $RG2/.task/asked ]]' "review-gate: your message does start a new count"
+
+# rm leaves no clone of the tester behind, and waits for a run.
+mkdir -p "$X/test-clone/sub"; echo x > "$X/test-clone/sub/f"
+cobi rm x1 --force >/dev/null
+check '[[ ! -e $X && -z $(git for-each-ref refs/task/tp/x1) ]]' "rm deletes the tester's clone too"
+cobi rm x2 --force >/dev/null
+cd "$COBI_PROJECTS/proj"; cobi rm nc --force >/dev/null
+
 cobi apply t1 >/dev/null; git commit -qm mine7
 
 name=coi-$(printf %s "$C" | sha256sum | cut -c1-8)-1
@@ -361,6 +665,11 @@ check '[[ $out == *"network: + rubygems.org index.rubygems.org (Gemfile)"* ]]' "
 echo s >> "$COBI_STATE/tasks/My.App/k2/clone/go.mod"; git -C "$COBI_STATE/tasks/My.App/k2/clone" commit -qam s
 : > "$tmp/img/coi.log"; TMUX= COBI_NO_COI= img senior k2 >/dev/null
 check 'grep -q "^run -w .*\[coi-senior.$m.toml " "$tmp/img/coi.log"' "the senior runs with the project's config"
+: > "$tmp/img/coi.log"; TMUX= COBI_NO_COI= img test k2 >/dev/null 2>&1 || true
+check 'grep -q "^run -w .*-- bash -c .*\[coi-test.$m.toml " "$tmp/img/coi.log"' "the tester runs with the project's config, a variant of it"
+tc=$COBI_STATE/coi-test.$m.toml
+check '[[ $(grep -c "^\[limits.runtime\]" "$tc") == 1 && $(grep -A2 "^\[limits.runtime\]" "$tc" | tail -2 | tr "\n" " ") == "max_duration = \"10m\" max_processes = 2000 " ]] && ! grep -q "^max_duration" "$cfg" "$sen"' "tester config: max_duration 10m under limits.runtime, the agents' and the senior's config unchanged"
+check 'diff <(grep -v "^max_duration" "$tc") "$cfg" >/dev/null && grep -q "\"api.anthropic.com\"" "$tc" && grep -qx "image = \"$m\"" "$tc"' "tester config: the agents' allowlist and image, nothing else changed"
 git checkout -q .ruby-version
 : > "$tmp/img/coi.log"; good=$(git rev-parse HEAD)
 bad() {   # file, content, what is wrong with it: the build refuses and says which file
@@ -467,7 +776,10 @@ status() { printf '{"state":"%s","ts":%s}' "$2" "$(date +%s)" > "$(clone "$1")/.
 status login-fix working; status api needs_input; status docs idle
 printf '{"sha":"%s","ship":true}' "$(git -C "$(clone docs)" rev-parse HEAD)" > "$(clone docs)/.task/verdict.json"
 printf '{"h":42.3,"hr":%s,"d":95,"ts":%s}' "$(( $(date +%s) + 3700 ))" "$(date +%s)" > "$(clone api)/.task/limits.json"
-echo 3 > "$(clone docs)/.task/reviews"; echo 1 > "$COBI_STATE/tasks/proj/docs/senior-runs"
+echo 3 > "$(clone docs)/.task/reviews"; echo 1 > "$COBI_STATE/tasks/proj/docs/senior-runs"; echo 2 > "$COBI_STATE/tasks/proj/docs/test-runs"
+printf 'pass %s 1797594000 0\n' "$(git -C "$(clone docs)" rev-parse HEAD)" > "$COBI_STATE/tasks/proj/docs/test-result"
+mkdir "$COBI_STATE/tasks/proj/api/test.lock"; echo $$ > "$COBI_STATE/tasks/proj/api/test.lock/pid"   # tests running
+git -C "$(clone api)" rev-parse HEAD > "$COBI_STATE/tasks/proj/api/test.lock/sha"
 
 # Stand-ins: "old" has no container, login-fix has tmux window 2 and shows $tmp/screen.
 mkdir -p "$tmp/stubs" "$tmp/contract"
@@ -491,10 +803,11 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","container","container_status","docs_merge","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","verdict","window"]
+    keys == ["beat_min","branch","container","container_status","docs_merge","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","test","test_sha","tester_runs","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
     and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean" and (.docs_merge | type) == "boolean"
+    and (.tester_runs | int) and (.test | IN("pass","fail","timeout","none","running")) and (.test_sha == null or (.test_sha | str and test("^[0-9a-f]{40}$")))
     and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
   and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
     and (.hr == null or (.hr | int)) and (.ts | int)))'
@@ -508,11 +821,12 @@ docs senior null RUNNING true
 login-fix working 2 RUNNING null
 old stopped null  null" && $(jq -c ".tasks[] | select(.id == \"old\") | .beat_min" "$tmp/contract/ls.json") == null ]]' "ls --json: states, window, container and verdict"
 check '[[ $(jq -c ".limits | [.h, .d]" "$tmp/contract/ls.json") == "[42.3,95]" ]]' "ls --json: limits"
-check '[[ $(jq -c "[.tasks[] | [.id, .reviews, .senior_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0,0],[\"docs\",3,1],[\"login-fix\",0,0],[\"old\",0,0]]" ]]' "ls --json: review counts, 0 where there is none"
+check '[[ $(jq -c "[.tasks[] | [.id, .reviews, .senior_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0,0],[\"docs\",3,1],[\"login-fix\",0,0],[\"old\",0,0]]" && $(jq -c "[.tasks[] | [.id, .tester_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0],[\"docs\",2],[\"login-fix\",0],[\"old\",0]]" ]]' "ls --json: review and tester counts, 0 where there is none"
 check '[[ $(jq -c "[.tasks[] | select(.senior_running) | .id]" "$tmp/contract/ls.json") == "[\"docs\"]" ]]' "ls --json: senior_running while the review's process lives"
+check '[[ $(jq -c "[.tasks[] | [.id, .test] | join(\" \")] | sort" "$tmp/contract/ls.json") == "[\"api running\",\"docs pass\",\"login-fix none\",\"old none\"]" && $(jq -r ".tasks[] | select(.id == \"docs\") | .test_sha" "$tmp/contract/ls.json") == $(git -C "$(clone docs)" rev-parse HEAD) && $(jq -r ".tasks[] | select(.id == \"api\") | .test_sha" "$tmp/contract/ls.json") == $(git -C "$(clone api)" rev-parse HEAD) && $(jq -r ".tasks[] | select(.id == \"old\") | .test_sha" "$tmp/contract/ls.json") == null ]]' "ls --json: the test result and its commit, running while the lock's process lives"
 echo 999999999 > "$COBI_STATE/tasks/proj/docs/senior.lock/pid"   # left by a crash
 check '[[ $(front ls --json | jq ".tasks[] | select(.id == \"docs\") | .senior_running") == false ]]' "ls --json: a stale senior lock is not a running review"
-rm -r "$COBI_STATE/tasks/proj/docs/senior.lock"
+rm -r "$COBI_STATE/tasks/proj/docs/senior.lock" "$COBI_STATE/tasks/proj/api/test.lock"
 counted() { front ls --json | jq '.tasks[] | select(.id == "api") | .reviews'; }
 f=$(clone api)/.task/reviews
 for bad in '-1' '12345' '1 2' 'x[$(id)]'; do echo "$bad" > "$f"; check '[[ $(counted) == 0 ]]' "ls --json: review count '$bad' reads as 0"; done

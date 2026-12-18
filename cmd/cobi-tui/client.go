@@ -46,8 +46,11 @@ type task struct {
 	Verdict         *verdict `json:"verdict"`
 	Reviews         int      `json:"reviews"`     // reviewer runs in all
 	SeniorRuns      int      `json:"senior_runs"` // senior reviews in all
+	TesterRuns      int      `json:"tester_runs"` // test runs in all
 	SeniorRunning   bool     `json:"senior_running"`
 	FrozenByUser    bool     `json:"frozen_by_user"` // cobi freeze did it, not coi's monitoring
+	Test            string   `json:"test"`           // the tester: pass, fail, timeout, running or none
+	TestSHA         string   `json:"test_sha"`       // the commit that result is about, "" for none
 	DocsMerge       bool     `json:"docs_merge"`     // the agent merges a commit with only Markdown conflicts: no review
 }
 

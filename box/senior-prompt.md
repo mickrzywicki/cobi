@@ -7,8 +7,7 @@ its base is branch `@MAIN@`. Nothing outside the committed history is here.
 1. Look at the change as a whole: `git log --stat @MAIN@..HEAD` and `git diff @MAIN@...HEAD`.
 2. Run the /ponytail:ponytail-review skill (Skill tool) on that whole diff and follow it.
 3. On top of it, judge holistically, as ponytail would: does the design fit the rest of the codebase, are names and
-   structure consistent, is anything missing for what the commits set out to do, do the tests pass
-   from this clean checkout (run them if there is an obvious command).
+   structure consistent, is anything missing for what the commits set out to do. @TESTS@
 
 Do not edit files and do not commit. Your reply goes to the agent that wrote the code, so write the
 findings as instructions it can act on. End with exactly one line:

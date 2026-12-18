@@ -174,9 +174,11 @@ uruchomił się reviewer, senior i tester (w wąskim oknie `r3 s1 t2`, a gdy bra
 
 ```bash
 cd ~/workspace/proj
+cobi test --show                   # 0. raz na projekt: polecenie testów zgadnięte przez cobi; inne: cobi test --set '...'
 cobi new login-fix                 # 1. klon z origin/main na ai/login-fix, Claude startuje w nowym oknie
                                    # 2. w oknie agenta wpisujesz zadanie (albo: cobi say login-fix "...")
-                                   #    cobi watch powiadomi, gdy agent skończy albo czeka na Ciebie
+                                   #    dalej samo: reviewer → testy na świeżym klonie → senior; uwagi i czerwone testy
+                                   #    wracają do agenta. Powiadomienie, gdy gotowe albo czeka na Twoją decyzję
 cobi diff login-fix                # 3. przegląd commitów agenta + ostrzeżenia o ryzykownych plikach
 git switch -c feature/login-fix    # 4. Twoja gałąź (apply nie działa na main/master)
 cobi try login-fix bin/test        #    testy u Ciebie, jeszcze bez akceptacji; potem sam wraca na Twoją gałąź
@@ -187,8 +189,16 @@ git push -u origin feature/login-fix
 cobi rm login-fix                  # 8. sprzątanie (odmówi, jeśli coś nie zostało przejęte)
 ```
 
+- **`apply` zgłasza konflikty?** Niczego nie zmienił. `cobi apply login-fix --agent` przekazuje agentowi Twoją gałąź: on
+  ją scala, rozwiązuje konflikty (i znów przechodzi review i testy), potem jeszcze raz `cobi apply login-fix`. Albo
+  sam: `--here`, a po poprawkach `--resolved`. Gdy konflikty są tylko w plikach Markdown, agent scala bez testów i review.
+- **`main` poszedł do przodu?** `cobi sync login-fix` daje agentowi najnowszy `origin/main` do scalenia, tak samo.
+- **Dalsza praca w tym samym tasku?** Znowu `cobi say`. Przy następnym `diff` i `apply` widać tylko nowe commity.
+
 **Propozycja commit message.** Po review agent pisze opis całej gałęzi w stylu historii projektu i pokazuje go w podsumowaniu.
-`cobi apply` wypisuje go i podstawia do `git commit`. Przy kolejnych `apply` propozycją są opisy nowych commitów agenta.
+`cobi apply` wypisuje go i podstawia do `git commit`. To zawsze jeden opis całej gałęzi (`.task/commit-msg`): agent
+aktualizuje go po każdej zmianie, także po scaleniu, zamiast dopisywać drugi. Dopiero gdy go nie ma, propozycją są opisy
+nowych commitów agenta.
 Nie podoba się? `git commit -m "..."` ją pomija. Żeby przerwać commit w edytorze, usuń cały tekst i zapisz: samo zamknięcie edytora zatwierdzi propozycję.
 
 ## Modele i automatyczne review
@@ -220,7 +230,7 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
 
 - **Tester** (`cobi test <id>`, automatycznie z `watch`, po „Ship” reviewera, **przed** seniorem): host robi świeży klon gałęzi agenta z Twojego repo (jak senior: bez gita w klonie agenta, z kontrolą `.coi/`) i uruchamia w nowym kontenerze `coi run -w <klon> -- bash -c '<polecenie>'`: bez Claude, ta sama lista dozwolonych domen, ten sam obraz i limity co u agenta; Go jest w `PATH` jak u agenta.
   - **Polecenie** ustawiasz raz w projekcie: `cobi test --set 'make check'` (zapis w `state/`, nigdy w repo; `--set ''` kasuje, `--show` pokazuje). Bez tego cobi zgaduje z plików w `origin/main` (nigdy z gałęzi agenta), w tej kolejności: wykonywalny `test.sh`, `Makefile` z celem `test:`, `package.json` z `scripts.test` (`npm ci && npm test` przy `package-lock.json`, inaczej `npm install && npm test`), `go.mod` (`go test ./...`). Mówi, co wybrał. Gdy nic nie znajdzie, mówi, jak ustawić polecenie, a wynik to `no command`.
-  - **Czas:** najwyżej 10 minut. Kończy to coi (`max_duration`, kod 124), a `timeout` na hoście minutę później jest zabezpieczeniem. Wynik: `timeout`.
+  - **Czas:** najwyżej 10 minut. Kończy to coi (`max_duration`, kod 124), a `timeout` na hoście minutę później jest zabezpieczeniem. Wynik: `timeout`. Kod 124 przed limitem (własny `timeout` projektu) to `fail`.
   - **Wynik** (`pass`, `fail`, `timeout`, `no command`, commit, czas, kod wyjścia) jest w `test-result` w katalogu tasku, wyjście w `test.log`; widać go w `cobi ls` i `ls --json` (`test`, `test_sha`, `tester_runs`). Wyjście to tekst agenta (jego testy je drukują): gdy jest pokazywane albo wysyłane, usuwane są znaki sterujące i zostaje ostatnie 80 linii po najwyżej 200 znaków.
   - **Kiedy samo:** z `watch`, po „Ship” reviewera na commicie, którego nikt nie testował, gdy agent jest `idle`: raz na commit, nie dla commita, który senior już przejrzał, nigdy obok przeglądu seniora tego tasku i najwyżej 6 razy na task (potem senior idzie bez testera). Stan `senior` w `cobi ls` i w TUI obejmuje też testy (w TUI `tests running`). Senior na nie czeka: `pass` albo brak polecenia (`no command`) wpuszcza go dla tego commita, `fail` i `timeout` nie.
   - **Zielone:** rusza senior, a jego polecenie mówi, że host uruchomił `<polecenie>` na dokładnie tym commicie i testy przeszły, więc ma ich nie powtarzać (bez uruchomienia testera dalej każe je uruchomić). Gdy senior nie może ruszyć (wyczerpane rundy), dostajesz zwykłe „done”. **Czerwone** (`fail`, `timeout`): agent dostaje wiadomość `Tests (from cobi): ...` z poleceniem i oczyszczonym końcem wyjścia, poprawia i commituje; jego bramka i reviewer działają od nowa, potem znów testy, potem senior. Najwyżej 2 takie wiadomości na jedną Twoją; potem tylko powiadomienie dla Ciebie i brak seniora dla tego commita. `box/review-gate` traktuje tę wiadomość jak uwagi seniora, nie jak nowe polecenie. Ręczne `cobi test <id>` tylko wypisuje i zapisuje wynik. Porażka trafia do agenta tylko wtedy, gdy jej commit to nadal ostatni „Ship” reviewera i nic od Ciebie nie przyszło; inaczej dostajesz tylko powiadomienie. Przebieg, który zatrzymał się przed startem testów (fetch, klon, merge-base), nie jest powtarzany dla tego commita: dostajesz powiadomienie „tests could not run”, a senior nie jest wstrzymywany.
@@ -304,7 +314,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
 | `cobi freeze <id>`, `cobi unfreeze <id>` | projekt | zamrożenie kontenera (to samo co `p` w cobi-tui): procesy stają od razu i zachowują pamięć, nie biorą CPU; `unfreeze` je wznawia. `freeze` odmawia, gdy kontener już jest zamrożony. `ls`, `watch` i TUI pokazują `frozen`. Własne zamrożenie nie wywołuje alarmu; zamrożenie przez monitoring bezpieczeństwa coi nadal tak |
 | `cobi top <id>` | projekt | procesy w kontenerze taska, od najbardziej obciążających: PID, CPU %, pamięć, polecenie (to samo co `t` w cobi-tui). Linie poleceń pisze agent: znaki sterujące są usuwane, każde polecenie to jedna linia przycięta do szerokości terminala (200 znaków, gdy wyjście nie jest terminalem) |
-| `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. Z zainstalowaną deltą (`git-delta`) w terminalu obok siebie, z kolorami składni (jej opcje z `[delta]` w gitconfig). Bez niej git sam koloruje; `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
+| `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. Z zainstalowaną deltą (`git-delta`) w terminalu obok siebie, z kolorami składni (jej opcje z `[delta]` w gitconfig). Bez niej w `less -R` (w terminalu tekst agenta nigdy nie trafia do niego surowy); `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
 | `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
 | `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto. Gdy konflikty są tylko w plikach `*.md` (tu albo w `sync`), agent scala bez testów, reviewera i seniora: jego bramka review sprawdza, że w merge'u ręcznie zmieniono tylko Markdown, a TUI pokazuje `docs-only merge, no review`. Zawsze agent trzyma jeden commit message na całą gałąź i to on trafia do `apply` |
@@ -314,7 +324,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi test <id>` | projekt | testy projektu na zacommitowanej pracy agenta, w świeżym kontenerze (najwyżej 10 min; `x` w `cobi-tui`) |
 | `cobi test --set '<polecenie>'` | projekt | polecenie testów tego projektu (zapisane w `state/`, nigdy w repo); `''` je kasuje |
 | `cobi test --show` | projekt | pokazuje polecenie, które będzie użyte: Twoje albo zgadnięte z `origin/main` |
-| `cobi rm <id> [--force]` | projekt | usunięcie kontenera i klonu |
+| `cobi rm <id> [--force]` | projekt | usunięcie kontenerów (także pozostawionych przez przerwane przebiegi seniora i testera) i klonów |
 | `cobi ls` | wszędzie | tabela tasków |
 | `cobi watch` | wszędzie | awaryjnie, gdy `cobi-tui` się nie zbuduje: prosta tabela na żywo i powiadomienia, bez klawiszy (`Ctrl-C` kończy) |
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel starego okna watch, bez TUI) |

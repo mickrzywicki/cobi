@@ -11,23 +11,8 @@
 # shellcheck disable=SC2016  # $PATH expands in the container
 TEST_PRELUDE='if [ -x /opt/go/bin/go ]; then export PATH="/opt/go/bin:$PATH" GOTOOLCHAIN=local; fi; '
 
-# True while the tests of the task run. A lock left by a crash does not count.
-# The run itself does not count (tester_green asks senior_due while it still holds the lock).
-tester_running() {
-  local pid
-  pid=$(cat "$T/test.lock/pid" 2>/dev/null) || return 1
-  [[ -n $pid && $pid != "$$" ]] && kill -0 "$pid" 2>/dev/null
-}
-
-# Takes the lock; false when tests of the task run. A lock left by a crash is taken over.
-tester_lock() {
-  mkdir "$T/test.lock" 2>/dev/null && return 0
-  # No pid yet: the other run is between mkdir and writing it. Only a lock older than a minute is a crash's.
-  if [[ -s $T/test.lock/pid ]]; then ! tester_running || return 1
-  else [[ -n $(find "$T/test.lock" -maxdepth 0 -mmin +1 2>/dev/null) ]] || return 1; fi
-  rm -rf -- "$T/test.lock"
-  mkdir "$T/test.lock" 2>/dev/null
-}
+# True while the tests of the task run (lock_running: not a crash's lock, not this run itself).
+tester_running() { lock_running test; }
 
 # Sets the caller's tres (pass, fail, timeout, running or none) and tsha (the commit it is about, or empty).
 tester_read() {
@@ -57,7 +42,7 @@ tester_count() {
 tester_due() {
   local sha='' ship='' r='' s='' last='' rounds=0
   tester_running && return 1
-  [[ ! -d $T/senior.lock ]] && read_verdict && [[ $ship == true ]] || return 1
+  ! senior_running && read_verdict && [[ $ship == true ]] || return 1
   senior_count
   [[ $sha != "$last" ]] || return 1
   (( $(read_count "$T/test-auto") < TEST_AUTO_MAX )) || return 1
@@ -160,7 +145,7 @@ tester_after() {   # id, result, sha, exit
   n=$((trounds + 1))
   { printf "Tests (from cobi): the project's tests did not pass on your branch (%s), round %s/%s.\n" "${3:0:9}" "$n" "$TEST_ROUNDS"
     printf 'Command: %s\n' "$TCMD"
-    if [[ $2 == timeout ]]; then printf 'Result: timeout, it ran longer than %s.\n' "$TEST_MAX"; else printf 'Result: fail, exit code %s.\n' "$4"; fi
+    if [[ $2 == timeout ]]; then printf 'Result: timeout, it ran longer than %s minutes.\n' "$((TEST_MAX / 60))"; else printf 'Result: fail, exit code %s.\n' "$4"; fi
     printf 'The last lines of the output (what your tests printed):\n\n'; tester_tail
     printf '\nIf this output is an error of coi or the container, not of your tests, say so in your final message and stop.\n'
     printf 'Otherwise fix what is real and commit; your review gate and the reviewer run again, then the tests, then the senior.\n'
@@ -182,10 +167,10 @@ cmd_test() {
   case ${1:-} in --set|--show) tester_config "$@"; return ;; esac
   [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/test-clone tip base own sha='' ship='' res rc=0
+  local auto=${2:-} S=$T/test-clone tip base sha='' ship='' res rc=0 started
   [[ -z $auto ]] || tester_due || return 0
   ! senior_running || die "a senior review of $P/$1 is running: tests wait for it"
-  tester_lock || die "tests of $P/$1 are already running"
+  lock_take test || die "tests of $P/$1 are already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths. TEST_OWN: set once coi may run on $S.
   trap "tester_exit; rm_workspace '$S' \"\${TEST_OWN:-}\" || true; rm -rf '$T/test.lock'" EXIT
   echo $$ > "$T/test.lock/pid"
@@ -194,7 +179,7 @@ cmd_test() {
     # Until there is a result an automatic run that dies (fetch, clone, merge-base) is not repeated for this verdict, and it
     # is counted before anything that can fail. TEST_AUTO: tester_exit tells you when no result came of it.
     echo "$sha" > "$T/test-skipped"
-    echo $(( $(read_count "$T/test-auto") + 1 )) > "$T/test-auto"
+    count_add "$T/test-auto" 1
     TEST_AUTO=1
   fi
   fetch_agent
@@ -202,7 +187,7 @@ cmd_test() {
   echo "$tip" > "$T/test.lock/sha"
   if [[ -n $auto && $sha != "$tip" ]]; then
     # The agent committed after the reviewer's Ship: that work is not reviewed. Nothing was tested: the run is given back.
-    echo $(( $(read_count "$T/test-auto") - 1 )) > "$T/test-auto"
+    count_add "$T/test-auto" -1
     TEST_DONE=1; tester_green "$1"; return 0
   fi
   if ! tester_command; then
@@ -211,10 +196,7 @@ cmd_test() {
     if [[ -n $auto ]]; then tester_green "$1"; return 0; fi
     return 1
   fi
-  base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
-  fresh_clone "$S" "$base"
-  # coi would read the agent's committed .coi/ as config of this workspace (see cmd_senior).
-  if ! { own=$(coi_base) && coi_files_ok "$S" "$own"; }; then
+  if ! review_clone "$S" "$tip"; then
     TEST_DONE=1
     echo "$tip" > "$T/test-skipped"
     echo "$tip" > "$T/senior-unreviewed"   # the senior would refuse it too: one alarm, this one
@@ -224,16 +206,20 @@ cmd_test() {
   TEST_OWN=1
   printf '%s\n' "$TCMD" > "$T/test-command"
   # Every run of the task, for ls --json (as senior-runs).
-  echo $(( $(read_count "$T/test-runs") + 1 )) > "$T/test-runs"
-  echo "tests of $P/$1: $BRANCH ${tip:0:9}, at most $TEST_MAX"
+  count_add "$T/test-runs" 1
+  echo "tests of $P/$1: $BRANCH ${tip:0:9}, at most $((TEST_MAX / 60)) min"
   echo "command: $TCMD   ($TWHY)"
   if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$COI_TEST_CONFIG; fi
   # coi ends the run after TEST_MAX (exit 124); the host's timeout is the backstop. The log keeps the last 1 MB.
+  started=$SECONDS
   set +o pipefail
   timeout "$TEST_BACKSTOP" coi run -w "$S" -- bash -c "$TEST_PRELUDE$TCMD" </dev/null 2>&1 | tail -c 1048576 > "$T/test.log"
   rc=${PIPESTATUS[0]}
   set -o pipefail
-  case $rc in 0) res=pass ;; 124) res=timeout ;; *) res=fail ;; esac
+  res=fail
+  (( rc != 0 )) || res=pass
+  # 124 is also what a project's own `timeout` returns: a timeout only when the run took the whole limit.
+  (( rc != 124 || SECONDS - started < (TEST_MAX < TEST_BACKSTOP ? TEST_MAX : TEST_BACKSTOP) )) || res=timeout
   tester_record "$res" "$tip" "$rc"; TEST_DONE=1
   echo "result: $res (exit $rc), on ${tip:0:9}"
   echo "the end of the output (log: $T/test.log):"; echo

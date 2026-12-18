@@ -6,8 +6,8 @@
 # sent notes back SENIOR_ROUNDS times since your last message.
 senior_due() {
   local sha='' ship='' last='' rounds=0
-  [[ ! -d $T/senior.lock ]] && ! tester_running && read_verdict || return 1
-  (( $(cat "$T/senior-auto" 2>/dev/null || echo 0) < SENIOR_AUTO_MAX )) || return 1
+  ! senior_running && ! tester_running && read_verdict || return 1
+  (( $(read_count "$T/senior-auto") < SENIOR_AUTO_MAX )) || return 1
   senior_count
   # senior-unreviewed: cmd_senior could not review this Ship: it is for an older commit than the agent's tip (--auto
   # found that), or the commit changes .coi/.
@@ -16,7 +16,7 @@ senior_due() {
 }
 
 # True while a senior review of the task runs. A lock left by a crash does not count.
-senior_running() { kill -0 "$(cat "$T/senior.lock/pid" 2>/dev/null)" 2>/dev/null; }
+senior_running() { lock_running senior; }
 
 # Sets the caller's sha and ship: the reviewer's last verdict. Agent-controlled, so checked.
 read_verdict() {
@@ -46,11 +46,24 @@ senior_count() {
 # $2 is the commit it takes as $MAIN. Used by the senior review and the tester.
 fresh_clone() {
   rm_workspace "$1" '' || die "cannot delete the last clone $1 (locked files? lsattr -d $1/.git/hooks)"
-  git init -q -b "$BRANCH" "$1"
-  git -C "$1" fetch -q --no-tags "$TOP" "$REF/agent:refs/senior/tip"
-  git -C "$1" branch -q "$MAIN" "$2"
-  git -C "$1" reset -q --hard refs/senior/tip
-  git -C "$1" update-ref -d refs/senior/tip
+  # Chained, not one per line: review_clone runs inside `if !`, where set -e does not stop at a failed step.
+  if ! { git init -q -b "$BRANCH" "$1" \
+      && git -C "$1" fetch -q --no-tags "$TOP" "$REF/agent:refs/senior/tip" \
+      && git -C "$1" branch -q "$MAIN" "$2" \
+      && git -C "$1" reset -q --hard refs/senior/tip \
+      && git -C "$1" update-ref -d refs/senior/tip; }; then
+    die "cannot build the clone $1"
+  fi
+}
+
+# The clone a senior or tester run works on: fresh_clone of the agent's tip $2 into $1, its $MAIN at the merge base
+# (sets the caller's base). False when the clone's .coi is not the project's own: coi would read it as config of this
+# workspace. Checked on disk, after the checkout: a .gitattributes of the agent's can change what gets written.
+review_clone() {
+  local own
+  base=$(git -C "$TOP" merge-base "$2" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
+  fresh_clone "$1" "$base"
+  own=$(coi_base) && coi_files_ok "$1" "$own"
 }
 
 # The senior's prompt for commit $1. When the tester passed exactly that commit, the senior is told not to run the tests
@@ -79,9 +92,9 @@ senior_exit() {
 cmd_senior() {
   [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/senior-clone tip base own last='' rounds=0 verdict win runs sha='' ship=''
+  local auto=${2:-} S=$T/senior-clone tip base last='' rounds=0 verdict win sha='' ship=''
   [[ -z $auto ]] || senior_due || return 0
-  mkdir "$T/senior.lock" 2>/dev/null || die "a senior review of $P/$1 is already running"
+  lock_take senior || die "a senior review of $P/$1 is already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths. SENIOR_OWN: set once coi may run on $S.
   trap "senior_exit; rm_workspace '$S' \"\${SENIOR_OWN:-}\" || true; rm -rf '$T/senior.lock'" EXIT
   echo $$ > "$T/senior.lock/pid"
@@ -90,7 +103,7 @@ cmd_senior() {
     # is counted before anything that can fail. SENIOR_AUTO: senior_exit tells you when no review came of it.
     read_verdict || sha=''
     echo "$sha" > "$T/senior-unreviewed"
-    echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) + 1 )) > "$T/senior-auto"
+    count_add "$T/senior-auto" 1
     SENIOR_AUTO=1
   fi
   fetch_agent
@@ -103,18 +116,14 @@ cmd_senior() {
       # The agent committed after the reviewer's Ship: the senior must not see unreviewed work. Remember this
       # verdict, so it is not due any more (watch would show "senior" for ever), and ask for a review: its Ship starts the senior.
       echo "$verdict" > "$T/senior-unreviewed"
-      echo $(( $(cat "$T/senior-auto" 2>/dev/null || echo 0) - 1 )) > "$T/senior-auto"   # nothing was reviewed
+      count_add "$T/senior-auto" -1   # nothing was reviewed
       SENIOR_DONE=1
       "$R/bin/cobi" say "$1" "Review gate (from cobi): you committed after the reviewer's last Ship (on ${verdict:0:9}; your branch is at ${tip:0:9}), so the senior review cannot start. Run the reviewer subagent on the branch now, fix what is real, and finish as your review gate says." >/dev/null 2>&1 \
         || notify "$P/$1" unreviewed "$(win_of "$1")"
       return 0
     fi
   fi
-  base=$(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN") || die "branch has no common base with origin/$MAIN"
-  fresh_clone "$S" "$base"
-  # coi would read the agent's committed .coi/ as config of this workspace. Checked on disk, after the checkout: a
-  # .gitattributes of the agent's can change what gets written.
-  if ! { own=$(coi_base) && coi_files_ok "$S" "$own"; }; then
+  if ! review_clone "$S" "$tip"; then
     echo "$tip" > "$T/senior-unreviewed"   # not due again for this commit
     SENIOR_DONE=1
     notify "$P/$1" senior_coi "$(win_of "$1")"
@@ -135,9 +144,9 @@ cmd_senior() {
        exec bash -c 'read -rsn1 -t 30'" || true
   fi
   # Every senior run of the task, for ls --json. Taken back when it failed before Claude used a tool (no container, usage limit): no review started.
-  runs=$(read_count "$T/senior-runs"); echo $((runs + 1)) > "$T/senior-runs"
+  count_add "$T/senior-runs" 1
   coi run -w "$S" --prompt-file "$T/senior-prompt.md" > "$T/senior.jsonl" 2> "$T/senior.log" \
-    || { grep -q '"type":"tool_use"' "$T/senior.jsonl" || echo "$runs" > "$T/senior-runs"
+    || { grep -q '"type":"tool_use"' "$T/senior.jsonl" || count_add "$T/senior-runs" -1
          notify "$P/$1" senior_error "$(win_of "$1")"; die "senior run failed (see $T/senior.log)"; }
   jq -Rr 'fromjson? | objects | select(.type == "result") | .result // empty' "$T/senior.jsonl" > "$T/senior.md"
   senior_count

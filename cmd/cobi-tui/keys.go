@@ -158,10 +158,9 @@ func (m *model) alertKey(key string) tea.Cmd {
 
 // act starts an action on a task, one at a time per task.
 func (m *model) act(t task, verb, ok string, run func() (string, error)) tea.Cmd {
-	if m.refuseBusy(t) {
+	if !m.claim(t, verb) {
 		return nil
 	}
-	m.busy[t.key()] = verb
 	m.say(verb+" "+t.key()+"…", false)
 	return func() tea.Msg {
 		out, err := run()
@@ -169,12 +168,14 @@ func (m *model) act(t task, verb, ok string, run func() (string, error)) tea.Cmd
 	}
 }
 
-func (m *model) refuseBusy(t task) bool {
-	verb, busy := m.busy[t.key()]
-	if busy {
-		m.say(t.key()+": "+verb+" is still running", true)
+// claim marks t as busy with verb. False, and the status line says why, while another action runs on it.
+func (m *model) claim(t task, verb string) bool {
+	if running, busy := m.busy[t.key()]; busy {
+		m.say(t.key()+": "+running+" is still running", true)
+		return false
 	}
-	return busy
+	m.busy[t.key()] = verb
+	return true
 }
 
 // cobi runs `cobi <args[0]> <id> [args[1:]]` in the task's project.
@@ -199,10 +200,9 @@ func (m *model) start(t task, args ...string) tea.Cmd {
 		m.say(err.Error(), true)
 		return nil
 	}
-	if m.refuseBusy(t) {
+	if !m.claim(t, "start") {
 		return nil
 	}
-	m.busy[t.key()] = "start"
 	return tea.Exec(foreground{cmd}, func(err error) tea.Msg { return doneMsg{t, "start", ok, "", err} })
 }
 

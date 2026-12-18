@@ -97,7 +97,7 @@ coi_env() {
   mv -f -- "$add" "$senior"
   # Tester: the agent's config, and coi ends the run after TEST_MAX (coi run then exits with 124).
   add=$(mktemp "$tester.XXXXXX")
-  sed "s/^\\[limits.runtime\\]\$/&\nmax_duration = \"$TEST_MAX\"/" "$new" > "$add"
+  sed "s/^\\[limits.runtime\\]\$/&\nmax_duration = \"$((TEST_MAX / 60))m\"/" "$new" > "$add"
   mv -f -- "$add" "$tester"
   mv -f -- "$new" "$cfg"
   export COI_CONFIG=$cfg COI_SENIOR_CONFIG=$senior COI_TEST_CONFIG=$tester
@@ -111,6 +111,35 @@ agent_read() { [[ -f $1 && ! -L $1 ]] && dd if="$1" iflag=nofollow,nonblock bs=4
 in_box() { incus exec "$NAME" --user 1000 --group 1000 --env HOME=/home/code -- "$@"; }
 
 container_state() { incus list -f csv -c s "^$1\$" 2>/dev/null | head -n1 || true; }
+
+# The containers coi made for this task's clones: the agent's, and those of senior and tester runs (coi run deletes
+# its container only when it ends, so a killed run leaves one behind).
+task_containers() {
+  incus list -f json 2>/dev/null \
+    | jq -r --arg t "$T/" '.[] | select((.config["user.coi.workspace"] // "") | startswith($t)) | .name' 2>/dev/null || true
+}
+
+# Run locks of the senior review and the tester ($1: senior or test): $T/$1.lock/pid. A lock whose process is gone
+# (a crash, a reboot: the EXIT trap never ran) does not count and is taken over. The run itself does not count either
+# (the tester asks senior_due while it holds its lock).
+lock_running() {
+  local pid
+  pid=$(cat "$T/$1.lock/pid" 2>/dev/null) || return 1
+  [[ -n $pid && $pid != "$$" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+# Takes lock $1; false while another run holds it.
+lock_take() {
+  mkdir "$T/$1.lock" 2>/dev/null && return 0
+  # No pid yet: the other run is between mkdir and writing it. Only a lock older than a minute is a crash's.
+  if [[ -s $T/$1.lock/pid ]]; then ! lock_running "$1" || return 1
+  else [[ -n $(find "$T/$1.lock" -maxdepth 0 -mmin +1 2>/dev/null) ]] || return 1; fi
+  rm -rf -- "${T:?}/$1.lock"
+  mkdir "$T/$1.lock" 2>/dev/null
+}
+
+# Adds $2 (1 or -1) to the run count in host file $1 (read like the agent's counts: never below 0).
+count_add() { local n=$(( $(read_count "$1") + $2 )); echo $(( n < 0 ? 0 : n )) > "$1"; }
 
 # Sets ST, TS (time of the last hook, or empty) and BEAT (minutes since it) from the agent-written status file.
 # Agent-controlled: only whitelisted values are shown, never sourced or printed raw.
@@ -137,7 +166,7 @@ each_task() {
     P=$(basename "$(dirname "$t")")
     task_of "$P" "$(basename "$t")"
     read_status
-    [[ -d $T/senior.lock ]] && ST=senior
+    ! senior_running || ST=senior
     read -r CS up <<< "${cs[$NAME]:-- 0}"
     # Claude does not survive a container restart (host reboot), and nothing starts it again: a hook state from
     # before the last start is stale. last_used_at changes only on start, not on exec.

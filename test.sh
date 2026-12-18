@@ -308,8 +308,10 @@ check '[[ $(tcobi ls --json | jq -c ".tasks[] | select(.id == \"x1\") | [.test, 
 check '[[ $(tcobi ls | grep -w x1) == *" pass" ]]' "ls shows the result"
 FAKE_TEST=fail refused tcobi test x1
 check '[[ $(cut -d" " -f1,2,4 "$X/test-result") == "fail $xtip 1" && $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .test") == fail ]]' "test: a failing run is a fail, with its exit code"
-FAKE_TEST=timeout refused tcobi test x1
+FAKE_TEST=timeout COBI_TEST_MAX=0 refused tcobi test x1
 check '[[ $(cut -d" " -f1,4 "$X/test-result") == "timeout 124" ]]' "test: exit 124 from coi (max_duration) is a timeout"
+FAKE_TEST=timeout refused tcobi test x1
+check '[[ $(cut -d" " -f1,4 "$X/test-result") == "fail 124" ]]' "test: exit 124 before the limit (the project's own timeout) is a fail, not a timeout"
 FAKE_TEST=slow COBI_TEST_BACKSTOP=1 refused tcobi test x1
 check '[[ $(cut -d" " -f1,4 "$X/test-result") == "timeout 124" && ! -e $X/test.lock ]]' "test: the host's backstop ends a run that coi did not, as a timeout"
 out=$(FAKE_TEST=noisy tcobi test x1 2>&1 || true)
@@ -324,6 +326,11 @@ echo 999999999 > "$X/test.lock/pid"
 check '[[ $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .test") != running ]]' "ls --json: a stale lock is not a running test"
 tcobi test x1 >/dev/null
 check '[[ $(cut -d" " -f1 "$X/test-result") == pass && ! -e $X/test.lock ]]' "test: a lock left by a crash is taken over"
+# A clone that cannot be built ends the run; it never passes for a refused .coi (review_clone runs inside `if !`).
+out=$(cd "$TP" && TOP=$TP P=tp MAIN=main BRANCH=ai/x1 REF=refs/task/tp/none T=$X D=$XC STATE=$COBI_STATE COBI_NO_COI=1 bash -c \
+  'set -euo pipefail; for m in core session review senior; do . "$1/lib/$m.sh"; done
+   if ! review_clone "$2/rc" "$3"; then echo "taken for a bad .coi"; fi' _ "$R" "$tmp" "$xtip" 2>&1 || true)
+check '[[ $out == *"cannot build the clone"* && $out != *"bad .coi"* ]]' "a failed clone ends the run, not taken for a bad .coi"
 mkdir "$X/senior.lock"; echo $$ > "$X/senior.lock/pid"
 refused tcobi test x1                                    # never at the same time as a senior review
 rm -r "$X/senior.lock"
@@ -357,7 +364,9 @@ check '! tdue' "tester due: not for a Ship the senior already reviewed (finished
 rm "$X/senior"
 mkdir "$X/senior.lock"; echo $$ > "$X/senior.lock/pid"
 check '! tdue' "tester due: not while a senior review runs"
-rm -r "$X/senior.lock"; mkdir "$X/test.lock"; echo $$ > "$X/test.lock/pid"
+echo 999999999 > "$X/senior.lock/pid"
+check 'tdue' "tester due: a senior lock left by a crash or a reboot does not block the task"
+rm -r "$X/senior.lock";mkdir "$X/test.lock"; echo $$ > "$X/test.lock/pid"
 check '! tdue && ! sdue' "tester due and senior due: not while tests run"
 echo 999999999 > "$X/test.lock/pid"; rm -r "$X/test.lock"
 echo 6 > "$X/test-auto"
@@ -427,9 +436,9 @@ check '[[ $(said) == 1 && $msg == "Tests (from cobi): "*"round 1/2"* && $msg == 
 check '[[ $msg != *$'"'"'\e'"'"'* && $msg != *$'"'"'\xe2\x80\xae'"'"'* && $msg != *$'"'"'\n100\n'"'"'* && -z $(grep "^x\{201,\}" <<< "$msg") && $msg != *"last time cobi sends"* ]]' "red: the message has no control characters, 80 lines of 200 characters at most"
 check '! tdue' "tester due: not again for the commit that failed"
 : > "$FAKE_SAID"; tipn
-FAKE_TEST=timeout tcobi test x1 --auto >/dev/null
+FAKE_TEST=timeout COBI_TEST_MAX=0 tcobi test x1 --auto >/dev/null
 msg=$(<"$FAKE_SAID")
-check '[[ $(said) == 1 && $msg == *"round 2/2"* && $msg == *"timeout, it ran longer than 10m"* && $msg == *"last time cobi sends you test failures"* && $(cat "$X/test-rounds") == 2 ]]' "red: a timeout is sent too, round 2 of 2 says it is the last"
+check '[[ $(said) == 1 && $msg == *"round 2/2"* && $msg == *"timeout, it ran longer than 0 minutes"* && $msg == *"last time cobi sends you test failures"* && $(cat "$X/test-rounds") == 2 ]]' "red: a timeout is sent too, round 2 of 2 says it is the last"
 : > "$FAKE_SAID"; tipn
 FAKE_TEST=fail tcobi test x1 --auto >/dev/null
 check '[[ $(said) == 0 && $(cat "$X/test-rounds") == 2 && $(cut -d" " -f1 "$X/test-result") == fail ]]' "red: after two rounds only you are told (notification), the agent is not"
@@ -591,6 +600,14 @@ refused cobi rm t2 --force                               # senior review running
 echo 999999999 > "$COBI_STATE/tasks/proj/t2/senior.lock/pid"   # its process is gone: no longer in the way
 cobi rm t2 --force >/dev/null
 check '[[ ! -e $COBI_STATE/tasks/proj/t2 ]]' "rm --force drops unapplied work"
+# rm also deletes what killed senior and tester runs left behind: the containers of the task's clones, by workspace.
+mkdir -p "$tmp/ibin"; printf '#!/bin/sh\ncat "$FAKE_INCUS"\n' > "$tmp/ibin/incus"; chmod +x "$tmp/ibin/incus"
+T9=$COBI_STATE/tasks/proj/t9
+jq -n --arg t "$T9" '[{name: "coi-a-1", config: {"user.coi.workspace": "\($t)/clone"}},
+  {name: "coi-b-1", config: {"user.coi.workspace": "\($t)/senior-clone"}},
+  {name: "coi-c-1", config: {"user.coi.workspace": "\($t)0/clone"}}, {name: "other", config: {}}]' > "$tmp/incus.json"
+out=$(FAKE_INCUS=$tmp/incus.json T=$T9 PATH=$tmp/ibin:$PATH bash -c '. "$1/lib/core.sh"; task_containers' _ "$R")
+check '[[ $out == $'"'"'coi-a-1\ncoi-b-1'"'"' ]]' "rm: the task's containers are found by workspace, not another task's (t90) or anyone else's"
 mkdir -p "$tmp/go/bin"; printf '#!/bin/sh\n' > "$tmp/go/bin/go"; chmod +x "$tmp/go/bin/go"
 COBI_GOROOT=$tmp/go STATE=$COBI_STATE R=$R bash -c '. "$R/lib/core.sh"; coi_env'
 check '[[ $(grep -A2 "host = \"$tmp/go\"" "$COBI_STATE/coi.toml") == *"/opt/go"*"readonly = true"* ]]' "the host's Go is mounted read-only"
@@ -1271,6 +1288,13 @@ git -C "$CF" fetch -q "$CF/cobi-branch.bundle" +HEAD:refs/remotes/host/branch
 git -C "$CF" merge -q host/branch >/dev/null 2>&1 || { echo both > "$CF/notes.md"; git -C "$CF" commit -qam resolve-md; }
 rm -f "$CF/cobi-branch.bundle"; cobi apply cf >/dev/null; git commit -qm cfmd
 check '[[ ! -e $COBI_STATE/tasks/proj/cf/docs-merge && $(cat notes.md) == both ]]' "apply ends the docs-only merge"
+# A conflict in a file whose name the agent filled with escape sequences: listed, but never raw on your terminal.
+e=$'x\e]0;pwned\ax'
+echo 1 > "$CF/$e"; git -C "$CF" add -- "$e"; git -C "$CF" commit -qm esc; cobi apply cf >/dev/null; git commit -qm esc
+echo mine > "$e"; git commit -qam esc-mine; echo agent > "$CF/$e"; git -C "$CF" commit -qam esc-agent
+out=$(cobi apply cf 2>&1 || true)
+check '[[ $out == *"would conflict in:"*"x\\033"* && $out != *$'"'"'\e'"'"'* && $out != *$'"'"'\a'"'"'* ]]' "a conflict in a file named with escape sequences is listed quoted, without them"
+git reset -q --hard HEAD~1; cobi apply cf >/dev/null; git commit -qm esc-agent
 refused cobi apply cf --bogus
 refused cobi apply cf --agent --here
 # --here: the markers go into your files, and --resolved checks for them.

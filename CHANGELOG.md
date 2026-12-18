@@ -24,6 +24,16 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
   experiment.
 - `cobi diff` in a terminal and `d` in the TUI use [delta](https://github.com/dandavison/delta) when it is installed: side by side, with syntax colors. delta drops escape sequences found in the agent's text, and the diff always opens in `less -R`, also when it is short.
 - `cobi doctor` lists optional programs as `opt` lines that say what is missing without them (delta, notify-send, Go for the TUI), and ends with one `sudo apt install` line for all missing packages. `notify-send` is now optional: without it you get a terminal bell. It also checks `perl`.
+- Fix: a senior review cut off by a reboot or a `kill -9` left its lock behind, and the task stayed `senior` for good,
+  with no more automatic tests or senior reviews. The senior and the tester now share one lock: one whose process is
+  gone is taken over.
+- Fix: `cobi diff` in a terminal without delta printed the agent's commit subjects raw, escape sequences included. It
+  now always shows the diff in `less -R`, which passes on only colors. `cobi apply` lists conflicting files as git
+  quotes them and strips control characters from git's error lines, so an agent's file name cannot carry them either.
+- Fix: `cobi rm` left behind the containers of senior and test runs that were killed; it now deletes every container
+  of the task's clones.
+- Fix: a project whose tests exit with 124 themselves (their own `timeout`) was reported as a cobi timeout ("ran longer
+  than 10 minutes"). A run is a `timeout` now only when it took the whole limit, else a `fail`.
 
 ## 1.1.0 - 2026-12-16
 

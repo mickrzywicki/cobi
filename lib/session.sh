@@ -267,7 +267,7 @@ cmd_rm() {
   project; task_of "$P" "$1"; need_task "$1"
   # Its clone has files locked by coi while the review runs.
   ! senior_running || die "a senior review of '$1' is running: wait for it (about a minute), then retry"
-  ! tester_running || die "tests of '$1' are running: wait for them (at most $TEST_MAX), then retry"
+  ! tester_running || die "tests of '$1' are running: wait for them (at most $((TEST_MAX / 60)) min), then retry"
   if [[ -z ${2:-} ]]; then
     fetch_agent || die "cannot read agent branch; use --force to drop the task"
     git -C "$TOP" diff --quiet "$REF/applied" "$REF/agent" \
@@ -277,6 +277,12 @@ cmd_rm() {
     coi_env
     coi shutdown "$NAME" >/dev/null 2>&1 || true
     [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
+    # A senior or tester run that was killed (a crash, a reboot) leaves its container behind. Through coi, which also
+    # drops its own state of the container (the allowlist's rules); incus only for one that coi refuses.
+    local c
+    for c in $(task_containers); do
+      coi kill --force "$c" >/dev/null 2>&1 || incus delete --force -- "$c" >/dev/null 2>&1 || true
+    done
   fi
   # Clones first, refs next, meta last: if deleting fails, the task is still there to retry.
   local own='' sown='' town=''

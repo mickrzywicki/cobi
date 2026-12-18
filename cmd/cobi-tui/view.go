@@ -281,7 +281,7 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 	add(indent, strings.Join(parts, faint.Render(" · ")))
 	add(indent, faint.Render(clean(t.Branch, 500)))
 	add(indent, faint.Render("reviewer: ")+muted.Render(reviewer(t.Verdict))+
-		faint.Render(fmt.Sprintf(" · review %d · senior %d · tester %d", t.Reviews, t.SeniorRuns, t.TesterRuns)))
+		faint.Render(" · "+counter(t, counterLong)))
 	return lines
 }
 
@@ -375,13 +375,23 @@ func (m *model) senior(t task, inner, rows int) []string {
 // withCounter puts the task's review totals at the right end of a pane title of w columns: shortened,
 // or left out, when the title leaves no room.
 func withCounter(title string, t task, w int) string {
-	for _, format := range []string{"review %d · senior %d · tester %d", "r%d s%d t%d"} {
-		counter := fmt.Sprintf(format, t.Reviews, t.SeniorRuns, t.TesterRuns)
-		if gap := w - lipgloss.Width(title) - lipgloss.Width(counter) - 2; gap > 0 {
-			return title + " " + line.Render(strings.Repeat("─", gap)) + " " + faint.Render(counter)
+	for _, format := range []string{counterLong, counterShort} {
+		c := counter(t, format)
+		if gap := w - lipgloss.Width(title) - lipgloss.Width(c) - 2; gap > 0 {
+			return title + " " + line.Render(strings.Repeat("─", gap)) + " " + faint.Render(c)
 		}
 	}
 	return title
+}
+
+// The run totals of a task (reviewer, senior, tester), in the list and in the panel title.
+const (
+	counterLong  = "review %d · senior %d · tester %d"
+	counterShort = "r%d s%d t%d"
+)
+
+func counter(t task, format string) string {
+	return fmt.Sprintf(format, t.Reviews, t.SeniorRuns, t.TesterRuns)
 }
 
 func reviewer(v *verdict) string {

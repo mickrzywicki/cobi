@@ -2,6 +2,9 @@
 # shellcheck disable=SC2015  # "A && B || die" is meant: die when A or B fails
 # Getting the agent's work to you: diff, try, apply.
 
+# Lines of text that may hold the agent's file names, without control or invisible characters.
+strip_cntrl() { jq -Rr 'gsub("\\p{C}"; "")'; }
+
 # fsck rejects crafted objects (.git/.. tree entries, bad .gitmodules) from the agent repo.
 fetch_agent() { git -C "$TOP" -c transfer.fsckObjects=true fetch -q --no-tags "$D" "+refs/heads/$BRANCH:$REF/agent"; }
 
@@ -57,9 +60,10 @@ apply_conflicts() {
   if git -C "$TOP" diff --binary "$1" "$2" | GIT_INDEX_FILE=$idx git -C "$TOP" apply --cached --3way 2>"$T/apply.err"; then
     rm -f -- "$idx" "$T/apply.err"; return 1
   fi
-  files=$(GIT_INDEX_FILE=$idx git -C "$TOP" ls-files -u -z | tr '\0' '\n' | cut -f2 | sort -u)
+  # Without -z git quotes names with control characters (the agent names its files).
+  files=$(GIT_INDEX_FILE=$idx git -C "$TOP" ls-files -u | cut -f2 | sort -u)
   # No unmerged entry: the patch did not apply at all (a file you deleted, say); git names the file in its error.
-  [[ -n $files ]] || files=$(sed -n 's/^error: //p' "$T/apply.err")
+  [[ -n $files ]] || files=$(sed -n 's/^error: //p' "$T/apply.err" | strip_cntrl)
   rm -f -- "$idx" "$T/apply.err"
   printf '%s\n' "${files:-(git did not say which)}"
 }
@@ -69,8 +73,12 @@ cmd_diff() {
   project; task_of "$P" "$1"; need_task "$1"; fetch_agent
   local base color=(); base=$(apply_base "$REF/agent")
   [[ $# -eq 1 ]] || color=(--color=always)   # for a reader that shows colors from a pipe (cobi-tui's less)
+  # On a terminal always through a pager that drops the escape sequences in the agent's text (its commit subjects too):
+  # delta, else less -R, which passes on only colors.
   if [[ $# -eq 1 && -t 1 ]] && command -v delta >/dev/null; then
     diff_text "$base" | delta_pager
+  elif [[ $# -eq 1 && -t 1 ]]; then
+    diff_text "$base" --color=always | LESS='' less -R
   else
     diff_text "$base" "${color[@]}"
   fi
@@ -216,7 +224,7 @@ nothing was changed. Choose:
   fi
   # --3way merges around your own edits since the last apply; the agent's blobs are here thanks to fetch_agent.
   if ! git -C "$TOP" diff --binary "$base" "$tip" | git -C "$TOP" apply --3way 2>"$T/apply.err"; then
-    sed -n 's/^error: /git: /p' "$T/apply.err" >&2; rm -f -- "$T/apply.err"
+    sed -n 's/^error: /git: /p' "$T/apply.err" | strip_cntrl >&2; rm -f -- "$T/apply.err"
     # Nothing unmerged: it did not apply at all (an untracked file of yours in the way, say). Nothing is pending then,
     # and --resolved must not mark the work as applied.
     [[ -n $(git -C "$TOP" diff --name-only --diff-filter=U) ]] || die "could not apply, nothing was changed (git said what is in the way, above)"

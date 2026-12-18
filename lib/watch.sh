@@ -30,48 +30,42 @@ play_sound() {
 # Desktop notification that says what happened and exactly where to go; clicking "Show" selects the window.
 # Args: task key (proj/id), state, tmux window index or "-".
 notify() {
-  local key=$1 state=$2 win=$3 where title body urg=normal snd=complete max=30
+  # Most of these need you: the alarm, cut short. The calm ones (done, ready) say so with calm.
+  local key=$1 state=$2 win=$3 where title body urg=normal snd=alarm-clock-elapsed max=2.1
+  local id=${key#*/} cd="cd ${PROJECTS/#$HOME/\~}/${key%%/*} &&"
+  calm() { snd=complete max=30; }
   where="cobi tmux → window $win ($key)"
-  [[ $win == - ]] && where="cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi attach ${key#*/}"
+  [[ $win == - ]] && where="$cd cobi attach $id"
   case $state in
-    needs_input) title="⚠ $key needs your approval"; body="Claude is waiting for your yes/no."; urg=critical; snd=alarm-clock-elapsed; max=2.1 ;;
-    idle)        title="✓ $key is done"; body="Waiting for your next instruction." ;;
-    exited)      title="$key: Claude exited"; body="Restart with: cobi start ${key#*/}"; where= ;;
-    gone)        title="$key: the agent is gone"; body="The container restarted without Claude. In cobi-tui press s, or: cobi start ${key#*/}"; where= ;;
-    stale)       title="$key: no activity for $STALE_MIN min"; body="Check whether the agent is stuck."; snd=alarm-clock-elapsed; max=2.1 ;;
-    senior_ok)   title="✓ $key is ready"; body="The senior says LGTM."$'\n'"Next: cobi diff ${key#*/}, then cobi try ${key#*/}"; where= ;;
-    ready)       title="✓ $key is ready"; body="The senior's last notes are fixed and the reviewer agreed."$'\n'"Next: cobi diff ${key#*/}, then cobi try ${key#*/}"; where= ;;
-    open)        title="⚠ $key needs your decision"; body="Some review notes are still open. The agent explains them in its last message: answer it there."
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+    needs_input) title="⚠ $key needs your approval"; body="Claude is waiting for your yes/no."; urg=critical ;;
+    idle)        title="✓ $key is done"; body="Waiting for your next instruction."; calm ;;
+    exited)      title="$key: Claude exited"; body="Restart with: cobi start $id"; where=; calm ;;
+    gone)        title="$key: the agent is gone"; body="The container restarted without Claude. In cobi-tui press s, or: cobi start $id"; where=; calm ;;
+    stale)       title="$key: no activity for $STALE_MIN min"; body="Check whether the agent is stuck." ;;
+    senior_ok)   title="✓ $key is ready"; body="The senior says LGTM."$'\n'"Next: cobi diff $id, then cobi try $id"; where=; calm ;;
+    ready)       title="✓ $key is ready"; body="The senior's last notes are fixed and the reviewer agreed."$'\n'"Next: cobi diff $id, then cobi try $id"; where=; calm ;;
+    open)        title="⚠ $key needs your decision"; body="Some review notes are still open. The agent explains them in its last message: answer it there." ;;
     senior_undelivered) title="⚠ $key: the agent is not running, senior notes not sent"; where=
-                 body="Send them: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume, then cobi say ${key#*/} < $T/senior.md"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+                 body="Send them: $cd cobi start $id --resume, then cobi say $id < $T/senior.md" ;;
     unreviewed)  title="⚠ $key: commits after the reviewer's Ship"; where=
-                 body="The senior review waits for a review of them, and the agent is not running. Start it: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume, then ask it to run the reviewer."
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+                 body="The senior review waits for a review of them, and the agent is not running. Start it: $cd cobi start $id --resume, then ask it to run the reviewer." ;;
     senior_coi)  title="⚠ $key: no senior review, .coi changed"; where=
-                 body="The agent's commits change coi's config (.coi/). See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi diff ${key#*/}"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+                 body="The agent's commits change coi's config (.coi/). See: $cd cobi diff $id" ;;
     test_failed) title="⚠ $key: tests still fail"; where=
-                 body="The agent was told the failures $TEST_ROUNDS times and the tests still do not pass. See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi test ${key#*/}, or $T/test.log"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+                 body="The agent was told the failures $TEST_ROUNDS times and the tests still do not pass. See: $cd cobi test $id, or $T/test.log" ;;
     test_error)  title="⚠ $key: the tests could not run"; where=
-                 body="Nothing came of the automatic run (it stopped before the tests started). See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi test ${key#*/}"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
-    test_old)    title="$key: tests failed on an older commit"; where=
+                 body="Nothing came of the automatic run (it stopped before the tests started). See: $cd cobi test $id" ;;
+    test_old)    title="$key: tests failed on an older commit"; where=; calm
                  body="The agent has moved on (a new commit or a message of yours): the failure was not sent to it. See $T/test.log" ;;
     test_undelivered) title="⚠ $key: the agent is not running, test failure not sent"; where=
-                 body="Tests failed. See $T/test.log, or: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi start ${key#*/} --resume"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+                 body="Tests failed. See $T/test.log, or: $cd cobi start $id --resume" ;;
     test_coi)    title="⚠ $key: no tests, .coi changed"; where=
-                 body="The agent's commits change coi's config (.coi/). See: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi diff ${key#*/}"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
+                 body="The agent's commits change coi's config (.coi/). See: $cd cobi diff $id" ;;
     senior_dead) title="⚠ $key: the senior review could not start"; where=
-                 body="Nothing came of the automatic run (it stopped before the review started). Run it by hand: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi senior ${key#*/}"
-                 snd=alarm-clock-elapsed; max=2.1 ;;
-    senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log"; snd=alarm-clock-elapsed; max=2.1 ;;
-    frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: cobi audit. Kill it: cd ${PROJECTS/#$HOME/\~}/${key%%/*} && cobi kill ${key#*/}"
-                 urg=critical; snd=alarm-clock-elapsed; max=2.1; where= ;;
+                 body="Nothing came of the automatic run (it stopped before the review started). Run it by hand: $cd cobi senior $id" ;;
+    senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log" ;;
+    frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: cobi audit. Kill it: $cd cobi kill $id"
+                 urg=critical; where= ;;
   esac
   [[ -n $where ]] && body+=$'\n→ '"$where"
   [[ -z ${COBI_NO_COI:-} ]] || return 0   # offline self-test: no sounds, no desktop pop-ups

@@ -3,11 +3,12 @@
 **One task, one AI agent, one throwaway machine. You alone commit and push.**
 
 cobi runs [Claude Code](https://code.claude.com) agents in isolated [coi](https://github.com/coipond/coi) containers on
-Linux. Every task gets its own private git clone and its own container. The agent works and commits in there, a reviewer
-and a "senior" check its work, and you get one notification when it is ready. Then you test it on your machine, take it
+Linux. Every task gets its own private git clone and its own container. The agent works and commits in there. A reviewer
+checks each change, the project's tests run on a fresh copy, a "senior" reviews the whole branch, and what they find
+goes back to the agent by itself. You get one notification when it is ready. Then you test it on your machine, take it
 over as staged changes and commit it under your own name.
 
-![You give a task; an agent writes it in an isolated container, a reviewer and a senior check it; you test it, take it over, commit and push](docs/workflow.svg)
+![You give a task; an agent writes it in an isolated container, a reviewer checks each change, the tests run on a fresh copy and a senior checks the whole branch; you test it, take it over, commit and push](docs/workflow.svg)
 
 - **No keys in the container.** No SSH agent, no GitHub token, no git remote. The agent cannot push anywhere.
 - **Network allowlist.** Only the Anthropic API, the npm, PyPI and Go module registries and those of your project's
@@ -69,23 +70,39 @@ Your projects must be directly in `~/workspace` and have an `origin` remote. Oth
 cobi tmux                        # the agents' tmux; window 1 lists the tasks (cobi-tui): keep it running
                                  # Ctrl-b c opens a new window for the rest:
 cd ~/workspace/my-app
+cobi test --show                 # once per project: the test command cobi guessed; another one: cobi test --set '...'
 cobi new login-fix               # clone + container, Claude opens in its own window: tell it what to do
 ```
 
-Write the request in the agent's window, or `cobi say login-fix "..."`. Then do something else. A desktop notification
-tells you when it **is ready** or **needs your decision**.
+Write the request in the agent's window, or `cobi say login-fix "..."`. Then do something else. From here it runs by
+itself ([details](#how-the-review-works)):
+
+1. The agent works and commits. When it stops, its reviewer checks the changes, and it fixes what is found.
+2. On the reviewer's "Ship", cobi runs the project's tests on that commit in a fresh container. Red goes back to the
+   agent, which fixes it, and the reviewer and the tests run again.
+3. Green: a senior reviews the whole branch in another fresh container. Its notes go back to the agent too.
+4. A desktop notification tells you when it **is ready** or **needs your decision**. The task list in window 1 shows
+   where each task is (`working`, `senior`, `tests ✓`, `your turn`).
 
 ```bash
 cobi diff login-fix              # read the changes; files that could run on your machine are flagged
 cobi try login-fix bin/test      # run something on the agent's code, with your .env and database
-cobi say login-fix "the button should be on the right"    # not good yet? back to the agent, repeat
+cobi say login-fix "the button should be on the right"    # not good yet? back to the agent: steps 1-4 again
 
 git switch -c feature/login-fix  # good: your own branch
 cobi apply login-fix             # the changes land staged, not committed
-git commit                       # opens with a commit message proposed by the agent
+git commit                       # opens with the agent's one commit message for the whole branch
 git push -u origin feature/login-fix
-cobi rm login-fix                # removes the container and the clone
+cobi rm login-fix                # removes the containers and the clones
 ```
+
+- **`apply` says it would conflict?** It changed nothing. `cobi apply login-fix --agent` hands your branch to the agent,
+  which merges it and resolves the conflicts (and is reviewed and tested again); then `cobi apply login-fix` once more.
+  Or resolve them yourself: `--here`, then `--resolved`. When only Markdown files conflict, the agent merges without
+  tests and reviews.
+- **`main` moved on while the agent works?** `cobi sync login-fix` gives it the newest `origin/main` to merge, the same
+  way.
+- **More work on the same task?** `cobi say` again. Only the new commits are offered at the next `diff` and `apply`.
 
 A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 
@@ -101,7 +118,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi kill <id>` | kill the container at once (what `k` in `cobi-tui` does); the clone stays, `cobi start <id>` brings the agent back |
 | `cobi freeze <id>`, `cobi unfreeze <id>` | freeze the container (`p` in `cobi-tui`): its processes stop at once and keep their memory, no CPU is used; unfreeze resumes them. `freeze` refuses a container that is already frozen. `ls`, `watch` and the TUI show `frozen`. Your own freeze raises no alarm; one by coi's security monitoring still does |
 | `cobi top <id>` | the processes in the task's container, busiest first: PID, CPU %, memory, command (`t` in `cobi-tui`). The command lines are the agent's: control characters are removed, and each is cut to one line |
-| `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig) |
+| `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig), else in `less -R`: in a terminal the agent's text never reaches it raw |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
 | `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly. When only `*.md` files conflict (here or in `sync`), the agent is told to merge without tests, reviewer and senior: its review gate checks that only Markdown was edited by hand in the merge, and the TUI shows `docs-only merge, no review`. In every case the agent keeps one commit message for the whole branch, which `apply` proposes |
@@ -109,7 +126,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
 | `cobi senior <id>` | run a senior review now |
 | `cobi test <id>` | run the project's tests on the agent's committed work, in a fresh container with the agent's network and image (at most 10 minutes; `x` in `cobi-tui`); [more below](#the-tester). `cobi test --set '<command>'` sets the test command of the project (`''` clears it), `cobi test --show` prints the one that is used |
-| `cobi rm <id> [--force]` | remove the task; refuses while there is work you have not applied |
+| `cobi rm <id> [--force]` | remove the task: its containers (also ones left by killed senior and test runs) and clones; refuses while there is work you have not applied |
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
@@ -260,7 +277,7 @@ a fresh clone of it, and runs the project's test command there in a fresh contai
   && npm test`: a fresh clone has no `node_modules`), a `go.mod` (`go test ./...`). It says what it chose. Nothing found:
   it says how to set one and the result is `no command`.
 - **Time.** At most 10 minutes: coi's `max_duration` ends the run (exit 124), and a `timeout` on the host a minute later
-  is the backstop. The result is then `timeout`.
+  is the backstop. The result is then `timeout`. An exit 124 before the limit (the project's own `timeout`) is a `fail`.
 - **Result.** `pass`, `fail`, `timeout` or `no command`, with the commit, the time and the exit code, in the task's
   folder in `state/` (`test-result`; the output is in `test.log`) and in `cobi ls` and `ls --json` (`test`, `test_sha`;
   `tester_runs` counts the runs).

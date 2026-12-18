@@ -13,8 +13,8 @@ SENIOR_ROUNDS=2   # automatic senior reviews per request of yours; the agent als
 SENIOR_AUTO_MAX=6   # automatic senior reviews per task in all: the agent can fake "a new request" (.task/asked)
 TEST_ROUNDS=2   # automatic tester messages to the agent per request of yours; after that you are told
 TEST_AUTO_MAX=6   # automatic test runs per task in all: the agent can fake "a new request" (.task/asked)
-TEST_MAX=10m   # coi ends a test run after this (limits.runtime max_duration); the host's backstop is a bit longer
-TEST_BACKSTOP=${COBI_TEST_BACKSTOP:-660}   # seconds
+TEST_MAX=${COBI_TEST_MAX:-600}   # seconds: coi ends a test run after this (limits.runtime max_duration)
+TEST_BACKSTOP=${COBI_TEST_BACKSTOP:-$((TEST_MAX + 60))}   # seconds: the host ends it, if coi did not
 # Files that run on your machine or change how git/tools behave: always flagged in diff/apply.
 RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|Makefile$|justfile$|package\.json$|\.npmrc$|\.envrc$|\.pre-commit-config\.yaml$|\.gitattributes$|\.gitmodules$|Dockerfile|docker-compose|compose\.ya?ml$|conftest\.py$|setup\.py$|pyproject\.toml$|Gemfile$|Rakefile$|build\.rs$|\.cargo/|\.codex/|\.coi(/|$))|\.sh$'
 

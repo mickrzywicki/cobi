@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 500" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, Helvetica, Arial, sans-serif">
   <title id="t">How cobi works</title>
-  <desc id="d">You give a task. In isolated containers an agent writes and commits, a reviewer checks every change and a senior checks the whole branch; their notes go back to the agent. You are notified, test the result, send it back or take it over, then commit and push it yourself.</desc>
+  <desc id="d">You give a task. In isolated containers an agent writes and commits, a reviewer checks every change, the project's tests run on a fresh copy and a senior checks the whole branch; their notes and failures go back to the agent. You are notified, test the result, send it back or take it over, then commit and push it yourself.</desc>
   <defs>
     <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#7dd3fc"/></marker>
     <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#fbbf24"/></marker>
@@ -41,16 +41,19 @@
   <rect class="panel" x="316" y="24" width="444" height="452" rx="14"/>
   <text class="head" x="336" y="58" fill="#7dd3fc">ISOLATED CONTAINERS</text>
   <rect class="card ai" x="336" y="82" width="404" height="96" rx="12"/>
-  <rect class="card ai" x="336" y="264" width="176" height="96" rx="12"/>
-  <rect class="card ai" x="564" y="264" width="176" height="96" rx="12"/>
+  <rect class="card ai" x="336" y="264" width="120" height="96" rx="12"/>
+  <rect class="card ai" x="478" y="264" width="120" height="96" rx="12"/>
+  <rect class="card ai" x="620" y="264" width="120" height="96" rx="12"/>
   <g text-anchor="middle">
     <text class="name" x="538" y="122">Agent</text>
     <text class="sub" x="538" y="152">writes and commits</text>
-    <text class="name" x="424" y="304">Reviewer</text>
-    <text class="sub" x="424" y="334">checks changes</text>
-    <text class="name" x="652" y="304">Senior</text>
-    <text class="sub" x="652" y="334">checks it all again</text>
-    <text class="note" x="538" y="227">notes</text>
+    <text class="name" x="396" y="304">Reviewer</text>
+    <text class="sub" x="396" y="334">each change</text>
+    <text class="name" x="538" y="304">Tests</text>
+    <text class="sub" x="538" y="334">fresh copy</text>
+    <text class="name" x="680" y="304">Senior</text>
+    <text class="sub" x="680" y="334">whole branch</text>
+    <text class="note" x="609" y="227">notes</text>
     <text class="sub" x="538" y="412">No keys. No git remote. Limited network.</text>
     <text class="sub" x="538" y="444">Isolation by coi and Incus</text>
   </g>
@@ -72,10 +75,12 @@
 
   <!-- arrows -->
   <path class="line go" d="M240 130H334"/>
-  <path class="line go" d="M400 178V262"/>
-  <path class="line go" d="M512 312H562"/>
-  <path class="line back" d="M470 264V180"/>
-  <path class="line back" d="M606 264V180"/>
+  <path class="line go" d="M366 178V262"/>
+  <path class="line go" d="M456 312H476"/>
+  <path class="line go" d="M598 312H618"/>
+  <path class="line back" d="M426 264V180"/>
+  <path class="line back" d="M538 264V180"/>
+  <path class="line back" d="M680 264V180"/>
   <path class="line done" d="M740 312H826Q840 312 840 298V170Q840 156 854 156H938"/>
   <path class="line back" d="M940 108H742"/>
   <path class="line done" d="M1038 178V218"/>

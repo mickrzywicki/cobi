@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
+## Unreleased
+
+- `cobi diff` in a terminal and `d` in the TUI use [delta](https://github.com/dandavison/delta) when it is installed: side by side, with syntax colors. delta drops escape sequences found in the agent's text, and the diff always opens in `less -R`, also when it is short.
+- `cobi doctor` lists optional programs as `opt` lines that say what is missing without them (delta, notify-send, Go for the TUI), and ends with one `sudo apt install` line for all missing packages. `notify-send` is now optional: without it you get a terminal bell. It also checks `perl`.
+
 ## 1.1.0 - 2026-12-16
 
 Each project can have its own image with its language versions, the TUI shows the senior review live, and a hostile agent can no longer stall the host or leave locked clones behind.

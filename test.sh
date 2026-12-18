@@ -422,6 +422,13 @@ for t in k2 k4 k5 k6; do (cd "$A" && cobi rm $t --force >/dev/null); done; cobi 
 # A fake sudo: the real one would open a root session (an alert in coi's audit when this runs inside an agent).
 mkdir -p "$tmp/nosudo"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nosudo/sudo"; chmod +x "$tmp/nosudo/sudo"
 check '[[ $(HOME=$tmp PATH=$tmp/nosudo:$PATH cobi doctor) == *"log in"*"sudo rule"*"not ready"* ]]' "doctor says what is missing and how to fix it"
+# Only some programs: a missing optional one is a note, a missing required one fails; one apt line for all of them.
+mkdir -p "$tmp/fewbin"
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do for f in "$d"/*; do if [[ -x $f ]]; then ln -s "$f" "$tmp/fewbin/" 2>/dev/null || true; fi; done; done
+rm -f "$tmp/fewbin/"{column,notify-send,delta}; ln -sf "$tmp/nosudo/sudo" "$tmp/fewbin/sudo"
+out=$(PATH=$tmp/fewbin cobi doctor 2>&1) || true
+check '[[ $out == *"FAIL  column"*"opt   notify-send: without it desktop notifications"*"opt   delta"*"-> sudo apt install bsdextrautils libnotify-bin git-delta"*"not ready"* ]]' "doctor: missing programs, required and optional, with one apt line"
 check '[[ $(cobi version) == "cobi "* ]]' "version"
 
 # Frontend commands (lib/api.sh). Their output is a contract: the TUI is tested against the same files in

@@ -22,19 +22,22 @@ tmux_plugins() {
   done
 }
 
+# The go binary for building cobi-tui: go_root, then `go` on PATH, never a mise shim (it fails without a global version).
+find_go() {
+  local go; go=$(go_root); go=${go:+$go/bin/go}
+  [[ -x $go ]] && { echo "$go"; return 0; }
+  while read -r go; do [[ $go == */mise/shims/* ]] || { echo "$go"; return 0; }; done < <(type -ap go)
+  return 1
+}
+
 # Makes sure bin/cobi-tui exists and is not older than its Go sources, building it on the host if needed.
-# Go: go_root, then `go` on PATH, never a mise shim (it fails without a global version). Toolchain downloads are off.
+# Go from find_go; toolchain downloads are off.
 # On failure says why in one line and returns 1: cobi works without the TUI.
 ensure_tui() {
   local bin=$R/bin/cobi-tui go out
   [[ -x $bin && -z $(find "$R/cmd/cobi-tui" "$R/go.mod" "$R/go.sum" -maxdepth 1 -type f \
     \( -name '*.go' -o -name go.mod -o -name go.sum \) -newer "$bin" -print -quit 2>/dev/null) ]] && return 0
-  go=$(go_root); go=${go:+$go/bin/go}
-  if [[ ! -x $go ]]; then
-    go=
-    while read -r out; do [[ $out == */mise/shims/* ]] || { go=$out; break; }; done < <(type -ap go)
-  fi
-  [[ -n $go ]] || { echo "cobi: no Go found (COBI_GOROOT, mise, PATH), cobi-tui not built: using the old watch" >&2; return 1; }
+  go=$(find_go) || { echo "cobi: no Go found (COBI_GOROOT, mise, PATH), cobi-tui not built: using the old watch" >&2; return 1; }
   echo "cobi: building cobi-tui" >&2
   if ! out=$(cd "$R" && GOTOOLCHAIN=local "$go" build -o "$bin.tmp" ./cmd/cobi-tui 2>&1); then
     rm -f "$bin.tmp"

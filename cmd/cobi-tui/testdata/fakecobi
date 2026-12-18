@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test double for cobi, tmux, coi and less, chosen by the name it is called with. Only `go test` runs it.
+# Test double for cobi, tmux, coi, less and delta, chosen by the name it is called with. Only `go test` runs it.
 # Logs "cwd|name args" to $FAKE_LOG.
 name=${0##*/}
 here=$(dirname "$(readlink -f "$0")")
@@ -7,7 +7,7 @@ here=$(dirname "$(readlink -f "$0")")
 case $name in
   tmux) [[ ${3:-} != list-windows || -z ${FAKE_WINDOWS:-} ]] || echo "$FAKE_WINDOWS"; exit 0 ;;
   coi) exit 0 ;;
-  less) cat; exit 0 ;;
+  less|*delta) cat; exit 0 ;;
 esac
 case ${1:-} in
   ls) cat "${FAKE_LS:-$here/ls.json}" ;;

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -495,6 +496,8 @@ func TestListErrorShowsUntilItWorks(t *testing.T) {
 
 func TestPagerAndForeground(t *testing.T) {
 	m, calls := testModel(t)
+	deltaName = "no-such-delta"
+	defer func() { deltaName = "delta" }()
 	p, err := m.diffPager(m.tasks[0])
 	if err != nil {
 		t.Fatal(err)
@@ -508,6 +511,23 @@ func TestPagerAndForeground(t *testing.T) {
 	// The fakes run side by side, so their order in the log is not fixed.
 	got := strings.Join(calls(), "\n")
 	if !strings.Contains(got, "ticketing_app|cobi diff export-csv --color") || !strings.Contains(got, "|less -R") {
+		t.Errorf("calls %q", got)
+	}
+
+	// With delta on PATH it is the pager, and the diff comes without git's colors.
+	deltaName = "fake-delta"
+	if err := os.Symlink(m.be.cobi, filepath.Join(filepath.Dir(m.be.cobi), deltaName)); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = m.diffPager(m.tasks[0]); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	p.SetStdout(&out)
+	if err := p.Run(); err != nil || !strings.Contains(out.String(), "not applied yet") {
+		t.Errorf("%q %v", out.String(), err)
+	}
+	if got := calls(); !slices.Contains(got, "ticketing_app|cobi diff export-csv") || !strings.Contains(strings.Join(got, "\n"), "|fake-delta --paging=always") {
 		t.Errorf("calls %q", got)
 	}
 

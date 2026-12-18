@@ -22,7 +22,8 @@ You need Linux (developed on Debian 13), and a Claude subscription. macOS is not
 **1. Tools and Claude Code**
 
 ```bash
-sudo apt install git jq tmux bsdextrautils libnotify-bin curl
+sudo apt install git jq tmux bsdextrautils curl
+sudo apt install git-delta libnotify-bin   # optional: readable diffs, desktop notifications
 curl -fsSL https://claude.ai/install.sh | bash
 claude        # log in once, then leave with /exit: the containers get a copy of this login
 ```
@@ -51,7 +52,8 @@ mkdir -p ~/.local/bin && ln -s ~/cobi/bin/cobi ~/.local/bin/cobi     # ~/.local/
 cobi doctor
 ```
 
-`cobi doctor` checks everything above and prints a fix for whatever is missing. Go on when it says `ready`.
+`cobi doctor` checks everything above and prints a fix for whatever is missing, with one `apt install` line for all
+missing packages. Go on when it says `ready`; `opt` lines are optional and say what you lose without them.
 
 Optional, once per project: `cobi build` for its language versions, see [Language versions](#language-versions).
 
@@ -97,7 +99,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi say <id> [text]` | send a message; without text it reads stdin: `cobi say <id> < notes.md` |
 | `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); `apply` knows what it handed over and does not offer it back as the agent's work; with no agent running the bundle is still written and you are told to run it again after `cobi start` |
 | `cobi kill <id>` | kill the container at once (what `k` in `cobi-tui` does); the clone stays, `cobi start <id>` brings the agent back |
-| `cobi diff <id>` | commits you have not applied yet, risky files flagged |
+| `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig) |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
 | `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly |
@@ -206,7 +208,7 @@ reviewer and senior runs since it started (`r3 s1` when narrow, nothing when the
 | `o` | open a window for a running agent that has none |
 | `m` | write the agent a message, `ctrl+s` sends it |
 | `s` | start its agent again, asks whether to continue the conversation |
-| `d` | `cobi diff` in `less`, in color |
+| `d` | `cobi diff` in `less`, in color; in delta when it is installed |
 | `u` | sync: give the agent the newest `origin/main` to merge (`cobi sync`), asks first |
 | `k`, `r` | kill the container, remove the task; both ask first |
 | `?`, `q` | help, quit |

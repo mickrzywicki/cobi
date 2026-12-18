@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -215,7 +216,16 @@ func (m *model) diff(t task) tea.Cmd {
 	return tea.Exec(p, func(err error) tea.Msg { return doneMsg{t, "diff", "", "", err} })
 }
 
+// deltaName is the side-by-side diff viewer used when it is on PATH; tests change it.
+var deltaName = "delta"
+
 func (m *model) diffPager(t task) (pager, error) {
+	if _, err := exec.LookPath(deltaName); err == nil {
+		cmd, err := m.be.command(t, "diff") // delta colors it, and drops the escape sequences it finds in the agent's text
+		d := exec.Command(deltaName, "--paging=always")
+		d.Env = append(os.Environ(), "DELTA_PAGER=less -R", "LESS=") // less -R even for a short diff
+		return pager{cmd, d}, err
+	}
 	cmd, err := m.be.command(t, "diff", "--color") // git writes into a pipe: it has to be asked
 	return newPager(cmd), err
 }

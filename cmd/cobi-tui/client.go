@@ -434,7 +434,7 @@ func (f foreground) Run() error {
 	return err
 }
 
-// pager shows the output of src in `less -R`, without a shell in between.
+// pager shows the output of src in `less -R` (or in delta, see diffPager), without a shell in between.
 type pager struct{ src, less *exec.Cmd }
 
 func newPager(src *exec.Cmd) pager {

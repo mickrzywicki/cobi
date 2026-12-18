@@ -5,7 +5,8 @@ Agent commituje u siebie. Ty przeglądasz jego pracę, przejmujesz ją i **sam r
 
 ## Jednorazowo
 
-Instalacja krok po kroku jest w [README](../README.md#install). Na końcu `cobi doctor` powie `ready` albo poda, co poprawić.
+Instalacja krok po kroku jest w [README](../README.md#install). Na końcu `cobi doctor` powie `ready` albo poda, co poprawić, z jedną linią `sudo apt install` dla wszystkich brakujących
+pakietów. Linie `opt` są opcjonalne i mówią, co tracisz bez nich (np. `git-delta`: czytelny diff).
 
 Projekty muszą leżeć bezpośrednio w `~/workspace/<projekt>` (inny katalog: `COBI_PROJECTS`) i mieć `origin`.
 
@@ -147,7 +148,7 @@ uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, 
 | `o` | otwiera okno działającego agenta, który go nie ma |
 | `m` | wiadomość do agenta, `ctrl+s` wysyła |
 | `s` | uruchamia agenta od nowa, pyta, czy kontynuować rozmowę |
-| `d` | `cobi diff` w `less`, w kolorach |
+| `d` | `cobi diff` w `less`, w kolorach; w delcie, gdy jest zainstalowana |
 | `u` | sync: agent dostaje najnowszy `origin/main` do scalenia (`cobi sync`), najpierw pyta |
 | `k`, `r` | ubicie kontenera, usunięcie taska; oba najpierw pytają |
 | `?`, `q` | pomoc, wyjście |
@@ -273,7 +274,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
 | `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). `apply` wie, co mu przekazano, i nie podaje tego z powrotem jako pracy agenta. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
 | `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
-| `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. W terminalu git sam koloruje; `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
+| `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. Z zainstalowaną deltą (`git-delta`) w terminalu obok siebie, z kolorami składni (jej opcje z `[delta]` w gitconfig). Bez niej git sam koloruje; `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
 | `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
 | `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto |

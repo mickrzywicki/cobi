@@ -17,6 +17,7 @@ var (
 	muted  = lipgloss.NewStyle().Foreground(lipgloss.Color("#D6D3CD"))
 	faint  = lipgloss.NewStyle().Foreground(lipgloss.Color("#B8B5AE"))
 	red    = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF7A66"))
+	green  = lipgloss.NewStyle().Foreground(lipgloss.Color("#8FD18C"))
 	line   = lipgloss.NewStyle().Foreground(lipgloss.Color("#5C5A56"))
 )
 
@@ -238,6 +239,8 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 	switch { // the state "senior" also means a review is due
 	case t.State == "senior" && t.SeniorRunning:
 		label, style = "senior running", accent.Bold(true)
+	case t.State == "senior" && t.Test == "running": // the state senior covers the tests before it
+		label, style = "tests running", accent.Bold(true)
 	case t.State == "senior":
 		symbol, label = "◇", "senior due"
 	case t.State == "frozen" && t.FrozenByUser:
@@ -272,11 +275,52 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 	case "gone", "exited", "stopped":
 		part("s = start")
 	}
+	if style, ok := testStyle(t); ok && label != "tests running" { // the label already says it
+		parts = append(parts, style.Render(testMark(t)))
+	}
 	add(indent, strings.Join(parts, faint.Render(" · ")))
 	add(indent, faint.Render(clean(t.Branch, 500)))
 	add(indent, faint.Render("reviewer: ")+muted.Render(reviewer(t.Verdict))+
-		faint.Render(fmt.Sprintf(" · review %d · senior %d", t.Reviews, t.SeniorRuns)))
+		faint.Render(fmt.Sprintf(" · review %d · senior %d · tester %d", t.Reviews, t.SeniorRuns, t.TesterRuns)))
 	return lines
+}
+
+// testStyle is the color of the tester's result: pass green, fail and timeout red, running in the accent color.
+// ok is false for none, and for a result this cobi-tui does not know.
+func testStyle(t task) (style lipgloss.Style, ok bool) {
+	switch t.Test {
+	case "pass":
+		return green, true
+	case "fail", "timeout":
+		return red, true
+	case "running":
+		return accent.Bold(true), true
+	}
+	return style, false
+}
+
+// testMark is the short form for the list, which wraps: "tests ✓", "tests ✗" (also for a timeout) or "testing".
+func testMark(t task) string {
+	switch t.Test {
+	case "pass":
+		return "tests ✓"
+	case "running":
+		return "testing"
+	}
+	return "tests ✗"
+}
+
+// testText is the result with the commit it is about, for the panel: "tests: pass @ a1b2c3d".
+func testText(t task) string {
+	style, ok := testStyle(t)
+	if !ok {
+		return ""
+	}
+	s := faint.Render("tests: ") + style.Render(t.Test)
+	if t.TestSHA != "" {
+		s += faint.Render(" @ " + clean(t.TestSHA, 7))
+	}
+	return s
 }
 
 // panel is the right pane: the selected task's screen, timeline or senior review.
@@ -331,8 +375,8 @@ func (m *model) senior(t task, inner, rows int) []string {
 // withCounter puts the task's review totals at the right end of a pane title of w columns: shortened,
 // or left out, when the title leaves no room.
 func withCounter(title string, t task, w int) string {
-	for _, format := range []string{"review %d · senior %d", "r%d s%d"} {
-		counter := fmt.Sprintf(format, t.Reviews, t.SeniorRuns)
+	for _, format := range []string{"review %d · senior %d · tester %d", "r%d s%d t%d"} {
+		counter := fmt.Sprintf(format, t.Reviews, t.SeniorRuns, t.TesterRuns)
 		if gap := w - lipgloss.Width(title) - lipgloss.Width(counter) - 2; gap > 0 {
 			return title + " " + line.Render(strings.Repeat("─", gap)) + " " + faint.Render(counter)
 		}
@@ -364,6 +408,9 @@ func (m *model) live(t task, inner, rows int) []string {
 			line.Render(strings.Repeat("─", inner)),
 			faint.Render("branch "+clean(t.Branch, 60)+" · reviewer: ") + muted.Render(reviewer(t.Verdict)),
 			faint.Render("now running: ") + now,
+		}
+		if s := testText(t); s != "" && rows >= 8 {
+			info = append(info, s)
 		}
 	}
 	if bar := m.resourceBar(t.key(), inner); bar != "" && rows-len(info) >= 2 {
@@ -487,7 +534,7 @@ func (m *model) statusLine(w int) string {
 
 var keys = [][2]string{
 	{"↑↓", "task"}, {"enter", "go to window"}, {"m", "message"}, {"s", "start"}, {"o", "open"},
-	{"d", "diff"}, {"t", "top"}, {"p", "freeze"}, {"u", "sync"}, {"k", "kill"}, {"r", "rm"}, {"tab", "panel"}, {"?", "help"}, {"q", "quit"},
+	{"d", "diff"}, {"t", "top"}, {"x", "test"}, {"p", "freeze"}, {"u", "sync"}, {"k", "kill"}, {"r", "rm"}, {"tab", "panel"}, {"?", "help"}, {"q", "quit"},
 }
 
 func (m *model) keysLine(w int) string {
@@ -521,6 +568,7 @@ func (m *model) popup(maxH int) string {
 			{"o", "open a window for a running agent"},
 			{"d", "diff of the commits you have not applied"},
 			{"t", "processes in its container, busiest first"},
+			{"x", "run the project's tests on its commits (the result shows in the list)"},
 			{"p", "freeze its container, or resume it"},
 			{"u", "give the agent the newest main to merge"},
 			{"k", "kill its container (the clone stays)"},

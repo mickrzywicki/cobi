@@ -15,6 +15,7 @@ case ${1:-} in
   peek) if [[ ${3:-} == --senior ]]; then echo "◆ senior review  opus"; else cat "$here/peek.txt"; fi ;;
   say) cat > "$FAKE_STDIN" ;;
   rm) [[ ${3:-} == --force ]] || { echo "cobi: agent has commits you have not applied (cobi diff $2); --force drops them" >&2; exit 1; } ;;
+  test) echo "result: pass (exit 0), on a1b2c3d4e"; [[ -z ${FAKE_TEST_FAIL:-} ]] || exit 1 ;;
   diff) echo "== agent commits not applied yet" ;;
   top)
     [[ -z ${FAKE_TOP_FAIL:-} ]] || { echo "cobi: coi top failed or timed out" >&2; exit 1; }

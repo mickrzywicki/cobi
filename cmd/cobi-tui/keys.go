@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -99,7 +100,7 @@ func (m *model) mainKey(key string) tea.Cmd {
 		return nil
 	}
 	switch key {
-	case "enter", "o", "s", "m", "d", "t", "p", "k", "r", "u":
+	case "enter", "o", "s", "m", "d", "t", "x", "p", "k", "r", "u":
 	default:
 		return nil
 	}
@@ -121,6 +122,8 @@ func (m *model) mainKey(key string) tea.Cmd {
 		return m.diff(t)
 	case "t":
 		return m.top(t)
+	case "x":
+		return m.test(t)
 	case "p":
 		return m.freezeDialog(t)
 	case "k":
@@ -236,6 +239,26 @@ func (m *model) top(t task) tea.Cmd {
 		return nil
 	}
 	return tea.Exec(newPager(cmd), func(err error) tea.Msg { return doneMsg{t, "top", "", "", err} })
+}
+
+// test runs `cobi test <id>` in the pager: the project's tests on the agent's committed work, in a fresh container (at
+// most 10 minutes). It ends with the result and the end of the log, cleaned by cobi. The result also shows in the list.
+func (m *model) test(t task) tea.Cmd {
+	cmd, err := m.be.command(t, "test")
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	return tea.Exec(newPager(cmd), func(err error) tea.Msg { return testDone(t, err) })
+}
+
+// testDone ends the pager of `cobi test`. It exits 1 when the tests do not pass, which the pager already showed.
+func testDone(t task, err error) tea.Msg {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		err = nil
+	}
+	return doneMsg{t, "test", "", "", err}
 }
 
 // freezeDialog asks to freeze a running container, or to resume a frozen one.

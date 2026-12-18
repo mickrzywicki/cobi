@@ -60,10 +60,11 @@ registries() {
   done < "$R/coi/registries"
 }
 
-# coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml. Also sets COI_SENIOR_CONFIG and NET_NOTE.
+# coi reads $COI_CONFIG as trusted config on top of ~/.coi/config.toml. Also sets COI_SENIOR_CONFIG, COI_TEST_CONFIG
+# and NET_NOTE.
 coi_env() {
   mkdir -p "$STATE"
-  local cfg=$STATE/coi.toml senior=$STATE/coi-senior.toml go name img='' add new
+  local cfg=$STATE/coi.toml senior=$STATE/coi-senior.toml tester=$STATE/coi-test.toml go name img='' add new
   NET_NOTE='' REG=() MANIFESTS=()
   go=$(go_root)
   # A project (project() ran; not a P left over from each_task) can have its own image and registries. They get
@@ -75,7 +76,7 @@ coi_env() {
       img=$name
       grep -qx go "$STATE/images/$img" 2>/dev/null && go=   # the image has the project's Go
     fi
-    [[ -z $img && ${#REG[@]} == 0 ]] || cfg=$STATE/coi.$name.toml senior=$STATE/coi-senior.$name.toml
+    [[ -z $img && ${#REG[@]} == 0 ]] || cfg=$STATE/coi.$name.toml senior=$STATE/coi-senior.$name.toml tester=$STATE/coi-test.$name.toml
   fi
   # Written whole, then renamed: a senior that watch starts may write the same file while you start a task.
   new=$(mktemp "$cfg.XXXXXX")
@@ -94,8 +95,12 @@ coi_env() {
   sed -e 's#^binary = .*#binary = "/opt/task/senior-claude"#' -e 's#^permission_mode = .*#permission_mode = "bypass"#' \
     "$new" > "$add"
   mv -f -- "$add" "$senior"
+  # Tester: the agent's config, and coi ends the run after TEST_MAX (coi run then exits with 124).
+  add=$(mktemp "$tester.XXXXXX")
+  sed "s/^\\[limits.runtime\\]\$/&\nmax_duration = \"$TEST_MAX\"/" "$new" > "$add"
+  mv -f -- "$add" "$tester"
   mv -f -- "$new" "$cfg"
-  export COI_CONFIG=$cfg COI_SENIOR_CONFIG=$senior
+  export COI_CONFIG=$cfg COI_SENIOR_CONFIG=$senior COI_TEST_CONFIG=$tester
 }
 
 # Runs as the container's `code` user (coi default uid 1000), no shell in between.

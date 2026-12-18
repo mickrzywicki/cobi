@@ -19,7 +19,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
  "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
            "container":str, "container_status":str, "window":int|null,
            "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool,
-           "frozen_by_user":bool, "docs_merge":bool}],
+           "frozen_by_user":bool, "docs_merge":bool, "test":str, "test_sha":str|null, "tester_runs":int}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
 
@@ -28,9 +28,11 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 | `state` | `working`, `needs_input`, `idle`, `senior`, `stale`, `frozen`, `exited`, `gone`, `stopped` or `starting`; anything else shows as `starting` |
 | `beat_min` | whole minutes since the agent last reported, `null` if unknown |
 | `senior_rounds` | senior reviews with notes in a row; starts over with your next message |
-| `reviews`, `senior_runs` | reviewer and senior runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
-| `senior_running` | true while a senior review of the task runs (its process is alive); `state` `senior` alone can also mean it is due. A cobi without it counts as false |
+| `reviews`, `senior_runs`, `tester_runs` | reviewer, senior and tester runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
+| `senior_running` | true while a senior review of the task runs (its process is alive); `state` `senior` alone can also mean it is due, or that the tests which come before the senior run (`test` is `running`). A cobi without it counts as false |
 | `frozen_by_user` | true while `state` is `frozen` and `cobi freeze` did it; false when coi's security monitoring (or a `coi freeze` by hand) did. A cobi without it counts as false |
+| `test` | the tester's result for the task (`cobi test`): `pass`, `fail`, `timeout`, `running` while its tests run, or `none` (no result yet, or the project has no test command). Anything else shows nothing. A cobi without it counts as `none` |
+| `test_sha` | the commit `test` is about (40 hex digits), `null` for `none`. The result can be for an older commit than the agent's tip |
 | `docs_merge` | true from a hand-over (`cobi sync`, `cobi apply --agent`) where only `*.md` files conflict until the next hand-over or apply: the agent merges without tests, reviewer and senior. A cobi without it counts as false |
 | `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
 | `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
@@ -89,4 +91,4 @@ The same, every 2 s while the senior tab shows. Prints the log of the last senio
 ## Other commands the TUI runs
 
 These exist already: `cobi start <id> [--resume]`, `say <id>` (message on stdin), `diff <id> --color` (git colors into the pipe to `less -R`), `rm <id> [--force]` and
-`attach <id>`, `kill <id>`, `sync <id>`, `freeze <id>` and `unfreeze <id>` (a failure's last line on stderr is shown), all in `$COBI_PROJECTS/<project>`; `top <id>` (the processes in the task's container as a plain table, one line each, into `less -R`); and `tmux -L cobi`. The TUI runs no `coi`.
+`attach <id>`, `kill <id>`, `sync <id>`, `test <id>` (the tests of the task, which end with the result: plain text, control characters removed, into `less -R`; exit 1 when they do not pass), `freeze <id>` and `unfreeze <id>` (a failure's last line on stderr is shown), all in `$COBI_PROJECTS/<project>`; `top <id>` (the processes in the task's container as a plain table, one line each, into `less -R`); and `tmux -L cobi`. The TUI runs no `coi`.

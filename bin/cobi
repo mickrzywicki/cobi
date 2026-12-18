@@ -11,12 +11,16 @@ STALE_MIN=20
 AUDIT_WAIT=${COBI_AUDIT_WAIT:-10}   # seconds an alert waits for its process snapshot (lib/audit.jq)
 SENIOR_ROUNDS=2   # automatic senior reviews per request of yours; the agent also fixes the notes of the last one
 SENIOR_AUTO_MAX=6   # automatic senior reviews per task in all: the agent can fake "a new request" (.task/asked)
+TEST_ROUNDS=2   # automatic tester messages to the agent per request of yours; after that you are told
+TEST_AUTO_MAX=6   # automatic test runs per task in all: the agent can fake "a new request" (.task/asked)
+TEST_MAX=10m   # coi ends a test run after this (limits.runtime max_duration); the host's backstop is a bit longer
+TEST_BACKSTOP=${COBI_TEST_BACKSTOP:-660}   # seconds
 # Files that run on your machine or change how git/tools behave: always flagged in diff/apply.
 RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|Makefile$|justfile$|package\.json$|\.npmrc$|\.envrc$|\.pre-commit-config\.yaml$|\.gitattributes$|\.gitmodules$|Dockerfile|docker-compose|compose\.ya?ml$|conftest\.py$|setup\.py$|pyproject\.toml$|Gemfile$|Rakefile$|build\.rs$|\.cargo/|\.codex/|\.coi(/|$))|\.sh$'
 
 # Host code; box/ is what goes into the containers.
 # shellcheck source=/dev/null  # check the modules themselves: shellcheck bin/cobi lib/*.sh
-for m in core session review senior watch tmux audit api image doctor; do . "$R/lib/$m.sh"; done
+for m in core session review senior tester watch tmux audit api image doctor; do . "$R/lib/$m.sh"; done
 
 usage() {
   cat <<'EOF'
@@ -42,7 +46,12 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi top <id>            the processes in the task's container, busiest first
   cobi sync <id>           hand the agent the newest origin/main as a git bundle in its clone, and tell it to merge it
   cobi senior <id>         senior review now (Opus, fresh container + clone); notes go to the agent.
-                           cobi watch runs it by itself once the reviewer says Ship
+                           cobi watch runs it by itself once the reviewer says Ship and the tests pass
+  cobi test <id>           run the project's tests on the agent's committed work, in a fresh container (at most 10 min);
+                           cobi watch does it by itself after the reviewer's Ship, before the senior:
+                           a red run goes to the agent, a green one (or no command) lets the senior start
+  cobi test --set '<command>'   the test command of this project (kept in cobi's state, never in the repo); '' clears it
+  cobi test --show         the test command that is used: yours, or the one guessed from origin/main
   cobi build               optional: build this project's image (coi-default, shellcheck, its language versions);
                            once; new and start then rebuild it when those versions change
   cobi peek <id> [--senior]   the agent's current screen (--senior: the last senior review's log) as plain text,
@@ -65,7 +74,7 @@ EOF
 
 cmd=${1:-}; [[ $# -gt 0 ]] && shift
 case $cmd in
-  new|start|attach|say|kill|freeze|unfreeze|top|sync|diff|try|apply|rm|senior|ls|peek|watch|tmux|limits|audit|events|build|doctor|version) "cmd_$cmd" "$@" ;;
+  new|start|attach|say|kill|freeze|unfreeze|top|sync|diff|try|apply|rm|senior|test|ls|peek|watch|tmux|limits|audit|events|build|doctor|version) "cmd_$cmd" "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage 1 ;;
 esac

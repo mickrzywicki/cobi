@@ -267,6 +267,7 @@ cmd_rm() {
   project; task_of "$P" "$1"; need_task "$1"
   # Its clone has files locked by coi while the review runs.
   ! senior_running || die "a senior review of '$1' is running: wait for it (about a minute), then retry"
+  ! tester_running || die "tests of '$1' are running: wait for them (at most $TEST_MAX), then retry"
   if [[ -z ${2:-} ]]; then
     fetch_agent || die "cannot read agent branch; use --force to drop the task"
     git -C "$TOP" diff --quiet "$REF/applied" "$REF/agent" \
@@ -278,11 +279,13 @@ cmd_rm() {
     [[ -z $(container_state "$NAME") ]] || die "container $NAME still exists: cobi kill $1"
   fi
   # Clones first, refs next, meta last: if deleting fails, the task is still there to retry.
-  local own='' sown=''
+  local own='' sown='' town=''
   ! clone_coi_ok || own=1   # asked while the clone is whole: the check fetches from it
   ! clone_coi_ok "$T/senior-clone" || sown=1
+  ! clone_coi_ok "$T/test-clone" || town=1
   # The senior's first: while the agent's clone is there, a retry can still check it.
   rm_workspace "$T/senior-clone" "$sown" || die "could not delete $T/senior-clone (locked files? lsattr -d $T/senior-clone/.git/hooks)"
+  rm_workspace "$T/test-clone" "$town" || die "could not delete $T/test-clone (locked files? lsattr -d $T/test-clone/.git/hooks)"
   rm_workspace "$D" "$own" || die "could not delete $D (locked files? lsattr -d $D/.git/hooks)"
   git -C "$TOP" update-ref -d "$REF/agent" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/applied" 2>/dev/null || true

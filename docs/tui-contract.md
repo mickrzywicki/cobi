@@ -19,7 +19,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
  "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
            "container":str, "container_status":str, "window":int|null,
            "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool,
-           "frozen_by_user":bool}],
+           "frozen_by_user":bool, "docs_merge":bool}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
 
@@ -31,6 +31,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 | `reviews`, `senior_runs` | reviewer and senior runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
 | `senior_running` | true while a senior review of the task runs (its process is alive); `state` `senior` alone can also mean it is due. A cobi without it counts as false |
 | `frozen_by_user` | true while `state` is `frozen` and `cobi freeze` did it; false when coi's security monitoring (or a `coi freeze` by hand) did. A cobi without it counts as false |
+| `docs_merge` | true from a hand-over (`cobi sync`, `cobi apply --agent`) where only `*.md` files conflict until the next hand-over or apply: the agent merges without tests, reviewer and senior. A cobi without it counts as false |
 | `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
 | `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
 | `limits.hr` | when the 5 hour window resets |

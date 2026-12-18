@@ -48,6 +48,7 @@ type task struct {
 	SeniorRuns      int      `json:"senior_runs"` // senior reviews in all
 	SeniorRunning   bool     `json:"senior_running"`
 	FrozenByUser    bool     `json:"frozen_by_user"` // cobi freeze did it, not coi's monitoring
+	DocsMerge       bool     `json:"docs_merge"`     // the agent merges a commit with only Markdown conflicts: no review
 }
 
 type verdict struct {

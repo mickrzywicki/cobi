@@ -104,7 +104,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig) |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
-| `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly |
+| `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly. When only `*.md` files conflict (here or in `sync`), the agent is told to merge without tests, reviewer and senior: its review gate checks that only Markdown was edited by hand in the merge, and the TUI shows `docs-only merge, no review`. In every case the agent keeps one commit message for the whole branch, which `apply` proposes |
 | `cobi apply <id> --here` | put the conflict markers into your files and resolve them yourself |
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
 | `cobi senior <id>` | run a senior review now |

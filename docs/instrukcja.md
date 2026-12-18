@@ -293,7 +293,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. Z zainstalowaną deltą (`git-delta`) w terminalu obok siebie, z kolorami składni (jej opcje z `[delta]` w gitconfig). Bez niej git sam koloruje; `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
 | `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
-| `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto |
+| `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto. Gdy konflikty są tylko w plikach `*.md` (tu albo w `sync`), agent scala bez testów, reviewera i seniora: jego bramka review sprawdza, że w merge'u ręcznie zmieniono tylko Markdown, a TUI pokazuje `docs-only merge, no review`. Zawsze agent trzyma jeden commit message na całą gałąź i to on trafia do `apply` |
 | `cobi apply <id> --here` | projekt | znaczniki konfliktu trafiają do Twoich plików, rozwiązujesz je sam |
 | `cobi apply <id> --resolved` | projekt | po `--here` i poprawkach: uznanie zmian za przejęte; odmawia, dopóki w plikach zostały znaczniki konfliktu |
 | `cobi senior <id>` | projekt | przegląd seniora teraz (świeży kontener i klon); uwagi idą do agenta |

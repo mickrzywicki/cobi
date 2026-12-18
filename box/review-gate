@@ -8,6 +8,10 @@
 # Subagent reports also arrive as prompts (<agent-message ...>) and must not re-arm it. A stop right after a
 # block (stop_hook_active) always passes, as Claude Code asks of Stop hooks. A turn with no changes is never blocked.
 # Untracked files are ignored: test runs leave caches behind, and only committed work can be applied.
+# Docs-only merge: cobi (hand_to_agent) asks the agent to merge a commit where only Markdown files conflict. The stop
+# after it passes without the reviewer when the gate sees exactly that: HEAD merges that commit into the reviewed
+# state, nothing is uncommitted, and what was edited by hand in the merge (git show --cc) is only *.md. Anything else
+# gets the usual review. This is about effort, not a security boundary: the host-side senior and your apply are.
 in=$(head -c 1048576)
 cd /workspace 2>/dev/null || exec /opt/task/status-hook idle </dev/null
 case ${1:-} in
@@ -15,6 +19,10 @@ case ${1:-} in
     case $(printf %s "$in" | jq -r '.prompt // ""' 2>/dev/null) in
       "<agent-message "*|"<task-notification"*) ;;   # a subagent talking, not the user
       *"Senior review of the whole branch (round "*|"Review gate (from cobi): "*) rm -f .task/gated ;;
+      *"Docs-only merge (from cobi) of "*)
+        rm -f .task/gated
+        printf %s "$in" | jq -r '.prompt' 2>/dev/null | grep -o 'Docs-only merge (from cobi) of [0-9a-f]\{40\}' | head -n1 \
+          | cut -c32-71 > .task/docs-merge ;;
       *) rm -f .task/gated; : > .task/asked ;;   # from the user: the host counts senior rounds from here
     esac
     exit 0 ;;
@@ -36,6 +44,17 @@ case ${1:-} in
     exit 0 ;;
 esac
 key="$(git rev-parse -q HEAD) $(git status --porcelain -uno | sha256sum | cut -c1-16)"
+docs_merge_ok() {
+  [ -s .task/docs-merge ] && [ -z "$(git status --porcelain -uno)" ] || return 1
+  [ "$(git rev-parse -q --verify 'HEAD^2')" = "$(head -c 40 .task/docs-merge)" ] || return 1
+  [ "$(git rev-parse -q --verify 'HEAD^1')" = "$(cut -d' ' -f1 .task/reviewed 2>/dev/null)" ] || return 1
+  ! git show --cc --format= HEAD | grep '^diff --cc ' | grep -qv '\.md$'
+}
+if docs_merge_ok; then
+  rm -f .task/docs-merge .task/gated
+  printf '%s\n' "$key" > .task/reviewed
+  exec /opt/task/status-hook idle </dev/null
+fi
 if [ -e .task/gated ] || [ "$(cat .task/reviewed 2>/dev/null)" = "$key" ] \
   || [ "$(printf %s "$in" | jq -r '.stop_hook_active // false' 2>/dev/null)" = true ]; then
   printf '%s\n' "$key" > .task/reviewed

@@ -260,6 +260,9 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 		parts = append(parts, accent.Bold(true).Render("◆ senior running"))
 	}
 	part(age(t.BeatMin))
+	if t.DocsMerge {
+		part("docs-only merge, no review")
+	}
 	part(m.hist.spark(t.key(), now))
 	if t.Window != nil {
 		part(fmt.Sprintf("w%d", *t.Window))

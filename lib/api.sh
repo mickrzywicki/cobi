@@ -6,7 +6,7 @@
 # One task of ls --json.
 json_task() {
   # shellcheck disable=SC2034  # senior_count also sets last
-  local win beat=null sha='' ship='' last='' rounds=0 verdict=null status=$CS running=false by_user=false
+  local win beat=null sha='' ship='' last='' rounds=0 verdict=null status=$CS running=false by_user=false docs=false
   win=$(win_of "$1"); [[ $win =~ ^[0-9]+$ ]] || win=null
   [[ $BEAT == - ]] || beat=${BEAT%m}
   [[ $status != - ]] || status=''
@@ -14,13 +14,15 @@ json_task() {
   senior_count
   ! senior_running || running=true
   [[ $CS != FROZEN || ! -f $T/frozen-by-user ]] || by_user=true
+  [[ ! -f $T/docs-merge ]] || docs=true
   jq -nc --arg project "$P" --arg id "$1" --arg branch "$BRANCH" --arg state "$(shown_state "$(live_state)")" \
     --argjson beat "$beat" --arg container "$NAME" --arg status "$status" --argjson win "$win" \
     --argjson verdict "$verdict" --argjson rounds "$((10#$rounds))" \
-    --argjson reviews "$(read_count "$D/.task/reviews")" --argjson runs "$(read_count "$T/senior-runs")" --argjson running "$running" --argjson by_user "$by_user" \
+    --argjson reviews "$(read_count "$D/.task/reviews")" --argjson runs "$(read_count "$T/senior-runs")" --argjson running "$running" --argjson by_user "$by_user" --argjson docs "$docs" \
     '{project: $project, id: $id, branch: $branch, state: $state, beat_min: $beat, container: $container,
       container_status: $status, window: $win, verdict: $verdict, senior_rounds: $rounds,
-      reviews: $reviews, senior_runs: $runs, senior_running: $running, frozen_by_user: $by_user}'
+      reviews: $reviews, senior_runs: $runs, senior_running: $running, frozen_by_user: $by_user,
+      docs_merge: $docs}'
 }
 
 # limits of ls --json: the freshest report, plain numbers only; null when there is none.

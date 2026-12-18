@@ -7,6 +7,9 @@ R=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export TMUX_TMPDIR=$tmp   # never your real cobi tmux server
 export COBI_PROJECTS=$tmp/ws COBI_STATE=$tmp/state COBI_NO_COI=1 GIT_CONFIG_GLOBAL=$tmp/gitconfig
+# No sounds and no desktop pop-ups from the notifications of the commands under test.
+mkdir -p "$tmp/quiet"; for c in pw-play paplay notify-send; do printf '#!/bin/sh\n' > "$tmp/quiet/$c"; chmod +x "$tmp/quiet/$c"; done
+export PATH=$tmp/quiet:$PATH
 git config --global user.name test; git config --global user.email test@example.com
 git config --global init.defaultBranch main
 
@@ -55,10 +58,10 @@ check '[[ $(git diff --cached --name-only) == f && $(git rev-list --count HEAD) 
 GIT_EDITOR=true git commit -q
 check '[[ $(git log -1 --format=%B) == $'"'"'Add b\n\nŻółw]0;pwned'"'"' ]]' "git commit offers the agent's message, control characters removed"
 
-echo c >> "$C/f"; git -C "$C" commit -qam two
+echo c >> "$C/f"; git -C "$C" commit -qam two; rm "$C/.task/commit-msg"
 cobi apply t1 >/dev/null
 check '[[ $(git diff --cached) == *+c* && $(git diff --cached) != *+b* ]]' "second apply takes only new commit"
-check '[[ $(cat .git/MERGE_MSG) == two ]]' "later apply proposes the new commits' messages"
+check '[[ $(cat .git/MERGE_MSG) == two ]]' "without the agent's message: the new commits' messages"
 git commit -qm mine2
 check '[[ ! -e .git/MERGE_MSG ]]' "the proposal does not leak into the next commit"
 
@@ -156,11 +159,29 @@ check '[[ $out == *"hi]0;pwned"* && $out == *"git log"* && $out == *"+1 lines"* 
 
 # box/review-gate counts every reviewer run. It works in /workspace: a copy pointed at a folder of ours.
 RG=$tmp/rg; git init -q "$RG"; mkdir "$RG/.task"
-sed "s#cd /workspace#cd $RG#" "$R/box/review-gate" > "$tmp/review-gate"
+sed -e "s#cd /workspace#cd $RG#" -e "s#/opt/task/status-hook#true#" "$R/box/review-gate" > "$tmp/review-gate"
 ran() { printf '{"agent_type":"%s","last_assistant_message":"%s"}' "$1" "${2-Verdict: Ship}" | sh "$tmp/review-gate" verdict; }
 ran reviewer; ran reviewer ''; ran Explore
 check '[[ $(cat "$RG/.task/reviews") == 2 ]]' "review-gate counts reviewer runs, also one without a report, and no other subagent's"
 for bad in 'x[$(id)]' 08 123456; do echo "$bad" > "$RG/.task/reviews"; ran reviewer; check '[[ $(cat "$RG/.task/reviews") == 1 ]]' "review-gate starts over from a bad count: $bad"; done
+# A docs-only merge cobi asked for passes without the reviewer; a merge with code edited by hand does not.
+gate() { (cd "$RG" && sh "$tmp/review-gate" "$@"); }
+(cd "$RG" && printf 'a\nb\nc\nd\ne\nf\ng\nh\n' > code.go && echo doc > README.md && git add code.go README.md && git commit -qm base \
+  && git switch -qc side && echo maindoc > README.md && sed -i 's/^h$/H/' code.go && git commit -qam side \
+  && git switch -q - && echo agentdoc > README.md && sed -i 's/^a$/A/' code.go && git commit -qam agent)
+side=$(git -C "$RG" rev-parse side); agent=$(git -C "$RG" rev-parse HEAD)
+merge_docs() {   # $1: also edit code by hand in the merge
+  git -C "$RG" reset -q --hard "$agent"; echo "$agent x" > "$RG/.task/reviewed"
+  printf '{"prompt":"Docs-only merge (from cobi) of %s: merge it"}' "$side" | gate reset
+  git -C "$RG" merge -q side >/dev/null 2>&1 || true
+  echo both > "$RG/README.md"; [[ -z ${1:-} ]] || echo sneaky >> "$RG/code.go"
+  git -C "$RG" commit -qam merge
+}
+merge_docs; out=$(echo '{}' | gate)
+check '[[ $out != *block* && $(cut -d" " -f1 "$RG/.task/reviewed") == $(git -C "$RG" rev-parse HEAD) && ! -e $RG/.task/docs-merge ]]' "review-gate: a docs-only merge needs no reviewer"
+merge_docs code; out=$(echo '{}' | gate)
+check '[[ $out == *'"'"'"decision":"block"'"'"'* ]]' "review-gate: code edited by hand in that merge gets the reviewer"
+rm -f "$RG/.task/gated"
 
 # Senior review with a stand-in coi: reports what the fresh clone looks like, then a verdict.
 mkdir -p "$tmp/bin"; cat > "$tmp/bin/coi" <<'EOF'
@@ -470,10 +491,10 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","container","container_status","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","verdict","window"]
+    keys == ["beat_min","branch","container","container_status","docs_merge","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
-    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean"
+    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean" and (.docs_merge | type) == "boolean"
     and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
   and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
     and (.hr == null or (.hr | int)) and (.ts | int)))'
@@ -909,7 +930,8 @@ check '[[ $rc != 0 && $out == *"not running"*"cobi apply cf --agent"* && ! -e $t
 check '[[ $(git bundle list-heads "$CF/cobi-branch.bundle") == "$(git rev-parse HEAD) HEAD" && $(git rev-parse $REFCF/synced) == $(git rev-parse HEAD) ]]' "--agent: the bundle has your current branch, and is written down as handed over"
 check '[[ $(tree) == "$before" && $(git rev-parse HEAD) == $head && -z $(git status --porcelain) ]]' "--agent: nothing in the clone's .git and nothing of yours was touched"
 : > "$tmp/rec.log"; FAKE_AGENT=1 rec cobi apply cf --agent > "$tmp/out"
-check '[[ $(cat "$tmp/rec.log.said") == *"git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"*"rm /workspace/cobi-branch.bundle"* ]] && grep -q "tmux send-keys.*Enter" "$tmp/rec.log" && grep -q "told the agent" "$tmp/out"' "--agent: tells the agent to merge it and resolve the conflicts"
+check '[[ $(cat "$tmp/rec.log.said") == *"git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"*"rm /workspace/cobi-branch.bundle"*"run the tests"*"ONE message for the whole branch"* ]] && grep -q "tmux send-keys.*Enter" "$tmp/rec.log" && grep -q "told the agent" "$tmp/out"' "--agent: tells the agent to merge it, resolve the conflicts and keep one commit message"
+check '[[ $(cat "$tmp/rec.log.said") != *Docs-only* && ! -e $COBI_STATE/tasks/proj/cf/docs-merge ]]' "--agent: a conflict in code is no docs-only merge"
 # The agent merges your branch and resolves; then apply goes through, with your own commits as handed over.
 git -C "$CF" fetch -q "$CF/cobi-branch.bundle" +HEAD:refs/remotes/host/branch
 git -C "$CF" merge -q host/branch >/dev/null 2>&1 || { sed -i '/^[<=>]\{7\}/d;/^8mine$/d' "$CF/z"; git -C "$CF" commit -qam resolve; }
@@ -925,6 +947,16 @@ check 'grep -q "^git: newf" "$tmp/err"' "apply that cannot apply shows git's err
 check '[[ $(git rev-parse $REFCF/applied) == $applied && -z $(git diff --cached --name-only) && $(cat newf) == mine ]] && ! git rev-parse -q --verify $REFCF/pending >/dev/null' "apply that cannot apply (untracked file in the way) leaves applied and pending alone"
 refused cobi apply cf --resolved
 rm newf; cobi apply cf >/dev/null; git commit -qm cfnew
+# Only Markdown files conflict: the agent is told to skip the tests and the reviewer; ls --json says so until the apply.
+echo mine > notes.md; git add notes.md; git commit -qm mine-md
+echo agent > "$CF/notes.md"; git -C "$CF" add notes.md; git -C "$CF" commit -qm agent-md
+: > "$tmp/rec.log"; FAKE_AGENT=1 rec cobi apply cf --agent > "$tmp/out"
+check '[[ $(cat "$tmp/rec.log.said") == "Docs-only merge (from cobi) of $(git rev-parse HEAD): "*"(notes.md)"*"Do not run the tests or the reviewer"* && -f $COBI_STATE/tasks/proj/cf/docs-merge ]] && grep -q "only Markdown files conflict" "$tmp/out"' "--agent: only .md conflicts, so no tests and no reviewer"
+check '[[ $(front ls --json | jq -c "[.tasks[] | select(.docs_merge) | .id]") == "[\"cf\"]" ]]' "ls --json: docs_merge for that task only"
+git -C "$CF" fetch -q "$CF/cobi-branch.bundle" +HEAD:refs/remotes/host/branch
+git -C "$CF" merge -q host/branch >/dev/null 2>&1 || { echo both > "$CF/notes.md"; git -C "$CF" commit -qam resolve-md; }
+rm -f "$CF/cobi-branch.bundle"; cobi apply cf >/dev/null; git commit -qm cfmd
+check '[[ ! -e $COBI_STATE/tasks/proj/cf/docs-merge && $(cat notes.md) == both ]]' "apply ends the docs-only merge"
 refused cobi apply cf --bogus
 refused cobi apply cf --agent --here
 # --here: the markers go into your files, and --resolved checks for them.

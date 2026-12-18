@@ -184,8 +184,10 @@ cmd_say() {
 # name: a link or a file there is replaced, a directory makes it fail.
 # The commit is written down in $REF/synced (the last one) and $REF/handed/ (all of them): it is not the agent's work,
 # and apply must not take it for that (see apply_base and the check in cmd_apply).
+# $5: how to merge. When only Markdown files would conflict, the agent is told to skip the tests and the reviewer
+# (box/review-gate checks the merge itself) and $T/docs-merge marks it for ls --json.
 hand_to_agent() {
-  local what=$1 ref=$2 file=$3 again=$4 sha
+  local what=$1 ref=$2 file=$3 again=$4 sha files msg
   [[ -d $D && ! -L $D ]] || die "no clone for $P/${T##*/}"
   [[ $(stat -c %d "$T") == "$(stat -c %d "$D")" ]] || die "the clone is on another file system than $T"   # rename must not copy
   sha=$(git -C "$TOP" rev-parse --verify -q "$ref^{commit}") || die "no $ref"
@@ -195,8 +197,29 @@ hand_to_agent() {
   git -C "$TOP" update-ref "$REF/handed/$sha" "$sha"
   echo "$what (${sha:0:9}) is in the clone as $file"
   agent_running || die "the agent is not running: cobi start ${T##*/} --resume, then $again again"
-  tell_agent "$5"
+  fetch_agent || die "cannot read agent branch"
+  files=$(merge_conflicts "$sha")
+  if [[ -n $files ]] && ! grep -qv '\.md$' <<< "$files"; then
+    echo "$sha" > "$T/docs-merge"
+    echo "only Markdown files conflict: no tests, reviewer or senior for this merge"
+    msg="Docs-only merge (from cobi) of $sha: $5
+Only Markdown files conflict (${files//$'\n'/, }). Resolve them, delete the bundle (rm /workspace/$file: it must not be committed) and commit the merge. Do not run the tests or the reviewer, and leave .task/commit-msg as it is: it still describes the whole branch."
+  else
+    rm -f -- "$T/docs-merge"
+    msg="$5
+Resolve the conflicts, keeping what both sides changed, delete the bundle (rm /workspace/$file: it must not be committed), run the tests and commit. Then update .task/commit-msg so that it is still ONE message for the whole branch: never add a second one."
+  fi
+  tell_agent "$msg"
   echo "told the agent to merge it"
+}
+
+# Files that conflict when the agent merges $1 into its branch, one per line; nothing when it merges cleanly (or git
+# fails). Computed on your repo's copy of the agent's commits: no checkout, nothing of the agent's is run. Names that
+# git quotes (odd characters) end in a quote, so they never pass as Markdown.
+merge_conflicts() {
+  local out rc=0
+  out=$(git -C "$TOP" merge-tree --write-tree --name-only --no-messages "$REF/agent" "$1" 2>/dev/null) || rc=$?
+  (( rc != 1 )) || tail -n +2 <<< "$out" | sed '/^$/d' | sort -u
 }
 
 # Hands the agent the newest main, the way cmd_new takes it: origin's, which is what is merged, not your local branch.
@@ -207,8 +230,7 @@ cmd_sync() {
   git -C "$TOP" fetch -q origin || die "cannot fetch origin"
   git -C "$TOP" rev-parse --verify -q "$ref^{commit}" >/dev/null || die "no origin/$MAIN"
   # Another ref than main: coi does not let the agent move its main branch.
-  hand_to_agent "origin/$MAIN" "$ref" cobi-main.bundle "cobi sync $1" "Merge the newest $MAIN: the host put it into /workspace/cobi-main.bundle. Run: git fetch /workspace/cobi-main.bundle +$ref:refs/remotes/host/$MAIN && git merge host/$MAIN
-Resolve the conflicts, delete the bundle (rm /workspace/cobi-main.bundle: it must not be committed), and run the tests."
+  hand_to_agent "origin/$MAIN" "$ref" cobi-main.bundle "cobi sync $1" "Merge the newest $MAIN: the host put it into /workspace/cobi-main.bundle. Run: git fetch /workspace/cobi-main.bundle +$ref:refs/remotes/host/$MAIN && git merge host/$MAIN"
 }
 
 # What k in cobi-tui does: kill the container at once. The clone stays; cobi start <id> brings the agent back.

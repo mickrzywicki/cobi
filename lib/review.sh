@@ -151,13 +151,12 @@ try_report() {
 }
 
 # Puts a proposed commit message where `git commit` (and VS Code) picks it up; you edit it and commit yourself.
-# First apply: the agent's .task/commit-msg about the whole branch. Later ones: the messages of the new commits.
+# The agent's .task/commit-msg: one message for the whole branch, which it keeps current, also across merges
+# (box/review-gate, hand_to_agent). Without one: the messages of the new commits.
 # Agent-written text: size-limited, control and invisible characters removed. Call before $REF/applied moves.
 propose_msg() {
   local f=$D/.task/commit-msg msg='' clean='gsub("[^\\P{C}\\n\\t]"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")'
-  if [[ -f $f && ! -L $f && $(git -C "$TOP" rev-parse "$REF/applied") == "$(git -C "$TOP" merge-base "$1" "refs/remotes/origin/$MAIN")" ]]; then
-    msg=$(agent_read "$f" | jq -Rrs "$clean") || msg=''
-  fi
+  msg=$(agent_read "$f" | jq -Rrs "$clean") || msg=''
   [[ -n $msg ]] || msg=$(git -C "$TOP" log --reverse --format=%B "$REF/applied..$1" | jq -Rrs ".[:4096] | $clean")
   printf '%s\n' "$msg" > "$(git -C "$TOP" rev-parse --path-format=absolute --git-path MERGE_MSG)"
   printf 'proposed commit message (git commit opens it for editing):\n\n%s\n\n' "    ${msg//$'\n'/$'\n'    }"
@@ -201,8 +200,7 @@ remove them, git add, then cobi apply $1 --resolved again"
   git update-ref $REF/applied $(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN" | cut -c1-12)"
   fi
   if [[ $mode == --agent ]]; then
-    hand_to_agent "branch '$cur'" HEAD cobi-branch.bundle "cobi apply $1 --agent" "Merge the user's branch into your work and resolve the conflicts: the host put it into /workspace/cobi-branch.bundle. Run: git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch
-Keep what both sides changed, delete the bundle (rm /workspace/cobi-branch.bundle: it must not be committed), run the tests and commit. The user then applies your work again."
+    hand_to_agent "branch '$cur'" HEAD cobi-branch.bundle "cobi apply $1 --agent" "Merge the user's branch into your work: the host put it into /workspace/cobi-branch.bundle; the user then applies your work again. Run: git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"
     echo "when it is done: cobi apply $1"
     return 0
   fi
@@ -228,6 +226,7 @@ nothing was changed. Choose:
   rm -f -- "$T/apply.err"
   propose_msg "$tip"
   git -C "$TOP" update-ref "$REF/applied" "$tip"
+  rm -f -- "$T/docs-merge"
   git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
   echo "staged on '$cur'. Review: git diff --cached   then commit and push yourself."
 }

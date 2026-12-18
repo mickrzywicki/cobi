@@ -113,6 +113,7 @@ func TestScreenFitsTheTerminal(t *testing.T) {
 		m.gotTop(topMsg{use: parseTop(data)})
 	}
 	m.tasks[1].State, m.tasks[1].ContainerStatus, m.tasks[1].FrozenByUser = "frozen", "FROZEN", true
+	m.tasks[2].DocsMerge = true
 	for i := range 40 {
 		m.Update(alert(t, "ticketing_app/export-csv", "info", strings.Repeat("long ", 60), testNow+i))
 	}
@@ -296,5 +297,16 @@ func TestSeniorLogWrapsAndKeepsItsEnd(t *testing.T) {
 	m.Update(peekMsg{key: m.selKey, screen: "the agent's screen"}) // a live read that came late
 	if !strings.Contains(text(m), "THE-END") {
 		t.Error("the agent's screen replaced the senior's log")
+	}
+}
+
+func TestDocsMergeNote(t *testing.T) {
+	m, _ := testModel(t)
+	m.tasks[0].DocsMerge = true
+	if got := strings.Join(m.taskLines(m.tasks[0], false, testNow, 120), "\n"); !strings.Contains(got, "docs-only merge, no review") {
+		t.Errorf("%q", got)
+	}
+	if got := strings.Join(m.taskLines(m.tasks[1], false, testNow, 120), "\n"); strings.Contains(got, "docs-only") {
+		t.Errorf("%q", got)
 	}
 }

@@ -2,7 +2,11 @@
 # shellcheck disable=SC2153  # NAME and the other task globals come from task_of (core.sh)
 # ls and watch: the task table, desktop notifications, the senior start.
 
-row() { echo "$P/$1 $BRANCH $ST $BEAT $NAME $CS $(win_of "$1")"; }
+row() {
+  local st=$ST
+  [[ $CS != FROZEN ]] || st=frozen   # the agent's last report says working, but nothing runs
+  echo "$P/$1 $BRANCH $st $BEAT $NAME $CS $(win_of "$1")"
+}
 
 cmd_ls() {
   if [[ ${1:-} == --json ]]; then ls_json; return; fi
@@ -85,6 +89,10 @@ shown_state() {
 declare -A SEEN=()
 watch_check() {
   local key=$P/$1 cur
+  # Your freeze ends when the container runs again. A marker that stayed (resumed by hand, a failed unfreeze) must not
+  # hide the next freeze by coi's monitoring. Only an old one (find rounds down: two minutes): a freeze takes seconds,
+  # and this round may have read the container's state just before cobi freeze got to it.
+  [[ $CS != RUNNING ]] || find "$T/frozen-by-user" -mmin +1 -delete 2>/dev/null || true
   cur=$(live_state)
   if [[ $ST == idle && $cur == senior ]]; then   # due, and not running yet
     ( cd "$PROJECTS/$P" && exec "$R/bin/cobi" senior "$1" --auto ) </dev/null >/dev/null 2>&1 &
@@ -95,7 +103,8 @@ watch_check() {
     [[ $win == - ]] || tmux -L cobi set -w -t "agents:$win" @cobi "$cur" 2>/dev/null || true
     # First look after watch starts: only alert on what still needs you, not on old idle/exited states.
     case $cur in
-      needs_input|frozen) notify "$key" "$cur" "$win" ;;
+      needs_input) notify "$key" "$cur" "$win" ;;
+      frozen) [[ -f $T/frozen-by-user ]] || notify "$key" "$cur" "$win" ;;   # your own cobi freeze is no alarm
       idle) [[ -z ${SEEN[$key]:-} || ${SEEN[$key]} == senior ]] || notify "$key" "$(idle_kind)" "$win" ;;   # senior notifies itself
       exited|stale|gone) [[ -z ${SEEN[$key]:-} ]] || notify "$key" "$cur" "$win" ;;
     esac

@@ -47,6 +47,7 @@ type task struct {
 	Reviews         int      `json:"reviews"`     // reviewer runs in all
 	SeniorRuns      int      `json:"senior_runs"` // senior reviews in all
 	SeniorRunning   bool     `json:"senior_running"`
+	FrozenByUser    bool     `json:"frozen_by_user"` // cobi freeze did it, not coi's monitoring
 }
 
 type verdict struct {

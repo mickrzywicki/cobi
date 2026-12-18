@@ -37,6 +37,9 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi apply <id> --resolved   after fixing an --here apply: mark that work as applied (refuses leftover markers)
   cobi rm <id> [--force]   stop the container, delete the clone (refuses if work not applied)
   cobi kill <id>           kill the container at once (the clone stays; cobi start <id> brings the agent back)
+  cobi freeze <id>         freeze the container: its processes stop at once and keep their memory (what p in
+                           cobi-tui does); cobi unfreeze <id> resumes them
+  cobi top <id>            the processes in the task's container, busiest first
   cobi sync <id>           hand the agent the newest origin/main as a git bundle in its clone, and tell it to merge it
   cobi senior <id>         senior review now (Opus, fresh container + clone); notes go to the agent.
                            cobi watch runs it by itself once the reviewer says Ship
@@ -51,6 +54,7 @@ anywhere:
                            window per running task)
                            inside tmux: add windows for running tasks
   cobi audit               coi security events of all tasks (bottom of the watch window, when cobi-tui is not used)
+  cobi top --json          CPU, memory, disk and network of all running agents' containers (for frontends)
   cobi events [--since <unix-ts>]   stream of states, agent activity and security events, JSON lines (for frontends)
   cobi limits              Claude usage limits (5h / 7d) as a tmux status segment
   cobi doctor              check that this machine is ready, with a fix for everything that is missing
@@ -61,7 +65,7 @@ EOF
 
 cmd=${1:-}; [[ $# -gt 0 ]] && shift
 case $cmd in
-  new|start|attach|say|kill|sync|diff|try|apply|rm|senior|ls|peek|watch|tmux|limits|audit|events|build|doctor|version) "cmd_$cmd" "$@" ;;
+  new|start|attach|say|kill|freeze|unfreeze|top|sync|diff|try|apply|rm|senior|ls|peek|watch|tmux|limits|audit|events|build|doctor|version) "cmd_$cmd" "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage 1 ;;
 esac

@@ -4,6 +4,10 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 
 ## Unreleased
 
+- `cobi top --json`: CPU, memory, disk and network of every running agent's container, one JSON object a line (contract version 1, new, documented in `docs/tui-contract.md`). One `coi top` call for all containers, joined to the tasks by container name; containers that are not cobi's and rows with a value that is not a plain number are left out.
+- `cobi top <id>`: the processes in a task's container, busiest first, as a table. Their command lines are the agent's, so control characters are removed and each is one line, cut to the terminal's width or 200 characters.
+- `cobi freeze <id>` and `cobi unfreeze <id>` (`coi freeze` and `coi unfreeze` with cobi's coi config). `cobi freeze` refuses a container that is already frozen, so a freeze by coi never reads as yours. `cobi ls` now shows `frozen` in the state column of a frozen container, as `ls --json` and `watch` did. A freeze you ordered raises no "frozen by coi security monitoring" alarm in `watch`; `cobi unfreeze`, `start`, `kill` and `rm` forget it, and so does `watch` when the marker is two minutes old and the container runs again, so a stale marker never hides a freeze by coi. `ls --json`: new field per task, `frozen_by_user`.
+- `cobi-tui`: a resource line under the live screen (`cpu 140% ▁▃▇█▆  mem 2.1G/8G  disk r 3 w 40 MB/s  net 0.1 MB/s`, the sparkline the last 20 CPU readings) and `cpu 140% 2.1G` in each task's list entry, from one `cobi top --json` every 5 seconds, never two at once. A slow or failing coi shows nothing and says nothing. Keys: `t` shows `cobi top <id>` in the pager, `p` freezes or resumes the container (asks first; resuming a task coi froze warns you to read the audit pane). A task you froze reads `frozen by you`.
 - Each agent container has at most 8 GiB of memory and 2000 processes, so one agent cannot take the whole machine.
 - Experimental: `coi/experimental.toml` (no sudo, no Docker, fewer kernel calls in the container). While it exists,
   `cobi new` and `cobi start` ask for every container whether to use it; no answer is no. Delete it to drop the

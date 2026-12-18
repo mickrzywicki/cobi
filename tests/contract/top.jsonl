@@ -1,0 +1,2 @@
+{"v":1,"project":"proj","id":"login-fix","cpu":140.5,"mem_mb":2100.25,"mem_limit_mb":8192,"disk_r":0,"disk_w":1.5,"net_rx":0.25,"net_tx":0.125}
+{"v":1,"project":"proj","id":"docs","cpu":3,"mem_mb":512,"mem_limit_mb":8192,"disk_r":0,"disk_w":1.5,"net_rx":0.25,"net_tx":0.125}

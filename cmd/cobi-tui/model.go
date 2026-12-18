@@ -34,6 +34,8 @@ const (
 	dlgForce
 	dlgMessage
 	dlgAlert
+	dlgFreeze
+	dlgUnfreeze
 )
 
 type dialog struct {
@@ -66,6 +68,11 @@ type model struct {
 	screenSenior bool // screen is the senior's log, not the agent's screen
 	screenErr    string
 	peeking      peek // the peek on its way
+
+	use     map[string]usage // task key → what its container uses, from the last good read
+	useAt   time.Time        // when that was
+	cpu     map[string][]float64
+	topping bool // a `cobi top --json` is on its way
 
 	autoSenior bool      // the panel went to the senior tab by itself, and you changed nothing since
 	returnAt   time.Time // when it goes back to live; zero: not yet
@@ -128,7 +135,7 @@ func newModel(ctx context.Context, be *client, events <-chan tea.Msg, first snap
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(tick(), m.waitEvent(), m.peekCmd())
+	return tea.Batch(tick(), m.waitEvent(), m.peekCmd(), m.topCmd())
 }
 
 func tick() tea.Cmd {
@@ -244,16 +251,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tab = tabLive
 			m.stay()
 		}
-		var list, read tea.Cmd
+		var list, read, top tea.Cmd
 		if m.ticks%2 == 0 {
 			list = m.listCmd()
+		}
+		if m.ticks%topEvery == 0 {
+			top = m.topCmd()
 		}
 		if m.tab != tabSenior || m.ticks%2 == 0 { // the senior's log every 2 s
 			read = m.peekCmd()
 		}
-		cmd = tea.Batch(tick(), list, read)
+		cmd = tea.Batch(tick(), list, read, top)
 	case listMsg:
 		cmd = m.listed(msg)
+	case topMsg:
+		m.gotTop(msg)
 	case peekMsg:
 		if m.peeking == (peek{msg.key, msg.senior}) {
 			m.peeking = peek{}

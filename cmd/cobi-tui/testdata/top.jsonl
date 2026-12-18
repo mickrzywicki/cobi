@@ -1,0 +1,2 @@
+{"v":1,"project":"ticketing_app","id":"export-csv","cpu":140.2,"mem_mb":2150.4,"mem_limit_mb":8192,"disk_r":3,"disk_w":40,"net_rx":0.06,"net_tx":0.04}
+{"v":1,"project":"gnome-windows","id":"small-info-on-icon","cpu":0.4,"mem_mb":512,"mem_limit_mb":8192,"disk_r":0,"disk_w":0,"net_rx":0,"net_tx":0}

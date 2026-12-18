@@ -41,6 +41,10 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.start(d.task)
 	case d.kind == dlgKill && yes:
 		return m.cobi(d.task, "kill", "killed "+d.task.Container+" ("+d.task.key()+")", "kill")
+	case d.kind == dlgFreeze && yes:
+		return m.cobi(d.task, "freeze", "froze "+d.task.Container+" ("+d.task.key()+")", "freeze")
+	case d.kind == dlgUnfreeze && yes:
+		return m.cobi(d.task, "unfreeze", "resumed "+d.task.Container+" ("+d.task.key()+")", "unfreeze")
 	case d.kind == dlgSync && yes:
 		return m.cobi(d.task, "sync", "told "+d.task.key()+" to merge the newest main", "sync")
 	case d.kind == dlgRemove && yes:
@@ -95,7 +99,7 @@ func (m *model) mainKey(key string) tea.Cmd {
 		return nil
 	}
 	switch key {
-	case "enter", "o", "s", "m", "d", "k", "r", "u":
+	case "enter", "o", "s", "m", "d", "t", "p", "k", "r", "u":
 	default:
 		return nil
 	}
@@ -115,6 +119,10 @@ func (m *model) mainKey(key string) tea.Cmd {
 		return m.compose(t)
 	case "d":
 		return m.diff(t)
+	case "t":
+		return m.top(t)
+	case "p":
+		return m.freezeDialog(t)
 	case "k":
 		m.dlg = dialog{kind: dlgKill, task: t}
 	case "r":
@@ -214,6 +222,33 @@ func (m *model) diff(t task) tea.Cmd {
 		return nil
 	}
 	return tea.Exec(p, func(err error) tea.Msg { return doneMsg{t, "diff", "", "", err} })
+}
+
+// top shows the processes in the task's container in the pager. cobi strips what the agent put in their command lines.
+func (m *model) top(t task) tea.Cmd {
+	if t.ContainerStatus != "RUNNING" && t.ContainerStatus != "FROZEN" {
+		m.say(t.key()+" has no container to look into: s starts it", true)
+		return nil
+	}
+	cmd, err := m.be.command(t, "top")
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	return tea.Exec(newPager(cmd), func(err error) tea.Msg { return doneMsg{t, "top", "", "", err} })
+}
+
+// freezeDialog asks to freeze a running container, or to resume a frozen one.
+func (m *model) freezeDialog(t task) tea.Cmd {
+	switch {
+	case t.ContainerStatus == "FROZEN":
+		m.dlg = dialog{kind: dlgUnfreeze, task: t}
+	case t.ContainerStatus == "RUNNING":
+		m.dlg = dialog{kind: dlgFreeze, task: t}
+	default:
+		m.say(t.key()+" has no running container to freeze", true)
+	}
+	return nil
 }
 
 // deltaName is the side-by-side diff viewer used when it is on PATH; tests change it.

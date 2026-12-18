@@ -61,7 +61,7 @@ start_session() {
   [[ -z ${COBI_NO_COI:-} ]] || return 0
   clone_coi_ok || die "not starting coi: $D/.coi is not the project's own, and coi would read it as config.
 Make it the same as in origin/$MAIN again (delete it if the project has none), then: cobi start ${T##*/}"
-  rm -f -- "$D/.task/status.json"   # stale state from the previous session
+  rm -f -- "$D/.task/status.json" "$T/frozen-by-user"   # stale state from the previous session
   coi_env
   [[ -z $NET_NOTE ]] || echo "$NET_NOTE"
   experimental_config
@@ -216,7 +216,27 @@ cmd_kill() {
   [[ $# -eq 1 ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
   coi_env
+  rm -f -- "$T/frozen-by-user"
   coi kill --force "$NAME"
+}
+
+# What p in cobi-tui does. A frozen container stops its processes at once and keeps their memory. The marker (host
+# side, outside the clone) tells watch that you did it: it alarms when coi's monitoring freezes a container.
+cmd_freeze() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  # Not over a freeze by coi's monitoring: the marker would make it read as yours.
+  [[ $(container_state "$NAME") != FROZEN ]] || die "$P/$1 is already frozen (cobi audit shows why, if coi did it)"
+  coi_env
+  : > "$T/frozen-by-user"
+  coi freeze "$NAME" || { rm -f -- "$T/frozen-by-user"; return 1; }
+}
+
+cmd_unfreeze() {
+  [[ $# -eq 1 ]] || usage 1
+  project; task_of "$P" "$1"; need_task "$1"
+  coi_env
+  coi unfreeze "$NAME" && rm -f -- "$T/frozen-by-user"
 }
 
 cmd_rm() {

@@ -240,6 +240,8 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 		label, style = "senior running", accent.Bold(true)
 	case t.State == "senior":
 		symbol, label = "◇", "senior due"
+	case t.State == "frozen" && t.FrozenByUser:
+		label = "frozen by you"
 	}
 	mark, name := "  ", bright
 	if selected {
@@ -262,6 +264,7 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 	if t.Window != nil {
 		part(fmt.Sprintf("w%d", *t.Window))
 	}
+	part(m.usageField(t.key()))
 	switch t.State {
 	case "gone", "exited", "stopped":
 		part("s = start")
@@ -359,6 +362,9 @@ func (m *model) live(t task, inner, rows int) []string {
 			faint.Render("branch "+clean(t.Branch, 60)+" · reviewer: ") + muted.Render(reviewer(t.Verdict)),
 			faint.Render("now running: ") + now,
 		}
+	}
+	if bar := m.resourceBar(t.key(), inner); bar != "" && rows-len(info) >= 2 {
+		info = append(info, bar)
 	}
 	height := rows - len(info)
 
@@ -478,7 +484,7 @@ func (m *model) statusLine(w int) string {
 
 var keys = [][2]string{
 	{"↑↓", "task"}, {"enter", "go to window"}, {"m", "message"}, {"s", "start"}, {"o", "open"},
-	{"d", "diff"}, {"u", "sync"}, {"k", "kill"}, {"r", "rm"}, {"tab", "panel"}, {"?", "help"}, {"q", "quit"},
+	{"d", "diff"}, {"t", "top"}, {"p", "freeze"}, {"u", "sync"}, {"k", "kill"}, {"r", "rm"}, {"tab", "panel"}, {"?", "help"}, {"q", "quit"},
 }
 
 func (m *model) keysLine(w int) string {
@@ -511,6 +517,8 @@ func (m *model) popup(maxH int) string {
 			{"s", "start its agent again"},
 			{"o", "open a window for a running agent"},
 			{"d", "diff of the commits you have not applied"},
+			{"t", "processes in its container, busiest first"},
+			{"p", "freeze its container, or resume it"},
 			{"u", "give the agent the newest main to merge"},
 			{"k", "kill its container (the clone stays)"},
 			{"r", "remove the task: container and clone"},
@@ -525,6 +533,17 @@ func (m *model) popup(maxH int) string {
 	case dlgKill:
 		title, footer = "kill", "[y/N]"
 		body = wrap(bright, "kill "+clean(d.task.Container, 70)+" ("+clean(d.task.key(), 100)+")? The clone stays, restart it with s.")
+	case dlgFreeze:
+		title, footer = "freeze", "[y/N]"
+		body = wrap(bright, "freeze "+clean(d.task.Container, 70)+" ("+clean(d.task.key(), 100)+")? Its processes stop at once and keep their memory. p resumes them.")
+	case dlgUnfreeze:
+		title, footer = "resume", "[y/N]"
+		if d.task.FrozenByUser {
+			body = wrap(bright, "resume "+clean(d.task.Container, 70)+" ("+clean(d.task.key(), 100)+")?")
+		} else {
+			border = red
+			body = wrap(bright, clean(d.task.key(), 100)+" was not frozen by you: coi's security monitoring may have done it. Look at the audit pane (or cobi audit) first. Resume it anyway?")
+		}
 	case dlgSync:
 		title, footer = "sync", "[y/N]"
 		body = wrap(bright, "sync "+clean(d.task.key(), 100)+": put the newest origin main into its clone and tell the agent to merge it?")

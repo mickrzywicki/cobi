@@ -16,4 +16,7 @@ case ${1:-} in
   say) cat > "$FAKE_STDIN" ;;
   rm) [[ ${3:-} == --force ]] || { echo "cobi: agent has commits you have not applied (cobi diff $2); --force drops them" >&2; exit 1; } ;;
   diff) echo "== agent commits not applied yet" ;;
+  top)
+    [[ -z ${FAKE_TOP_FAIL:-} ]] || { echo "cobi: coi top failed or timed out" >&2; exit 1; }
+    if [[ ${2:-} == --json ]]; then cat "${FAKE_TOP:-$here/top.jsonl}"; else echo "     PID    CPU%   MEM MB  COMMAND"; fi ;;
 esac

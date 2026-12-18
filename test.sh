@@ -470,10 +470,10 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","container","container_status","id","project","reviews","senior_rounds","senior_running","senior_runs","state","verdict","window"]
+    keys == ["beat_min","branch","container","container_status","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
-    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean"
+    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean"
     and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
   and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
     and (.hr == null or (.hr | int)) and (.ts | int)))'
@@ -667,6 +667,105 @@ refused rec cobi kill nope
 refused rec cobi kill
 check '[[ ! -s $tmp/rec.log ]]' "kill: an unknown task kills nothing"
 
+# cobi top, freeze, unfreeze: a coi that answers like the real one (coi v0.19) and writes down what it was asked.
+mkdir -p "$tmp/topbin"
+cat > "$tmp/topbin/coi" <<'EOF2'
+#!/bin/sh
+echo "coi $* ($(basename "${COI_CONFIG:-unset}"))" >> "$RECLOG"
+case $1 in
+  top) if [ "$2" = --json ]; then cat "$TOPJSON"; else cat "$TOPPROCS"; fi ;;
+  freeze|unfreeze) [ -z "$FAKE_COI_FAIL" ] ;;
+esac
+EOF2
+chmod +x "$tmp/topbin/coi"
+tp() { RECLOG=$tmp/rec.log TOPJSON=$tmp/top.json TOPPROCS=$tmp/top.procs PATH=$tmp/topbin:$tmp/stubs:$PATH "$R/bin/cobi" "$@"; }
+box_usage() { jq -nc --arg n "$1" --argjson cpu "$2" --argjson mem "$3" \
+  '{name: $n, workspace: "/x", cpu_percent: $cpu, memory_mb: $mem, memory_limit_mb: 8192, disk_read_mb_per_sec: 0,
+    disk_write_mb_per_sec: 1.5, net_rx_mb_per_sec: 0.25, net_tx_mb_per_sec: 0.125}'; }
+{ box_usage "$(box login-fix)" 140.5 2100.25   # cobi's, running
+  box_usage "$(box docs)" 3 512
+  box_usage coi-deadbeef-1 50 100              # someone else's container
+  box_usage "$(box api)" '"140"' 100           # a string where a number belongs
+  box_usage "$(box old)" 1 1                   # a task without a running container
+} | jq -s . > "$tmp/top.json"
+: > "$tmp/rec.log"
+tp top --json > "$tmp/contract/top.jsonl"
+TOP_SHAPE='def num: type == "number" and . >= 0; keys == ["cpu","disk_r","disk_w","id","mem_limit_mb","mem_mb","net_rx","net_tx","project","v"]
+  and .v == 1 and (.project | type) == "string" and (.id | type) == "string" and ([.cpu, .mem_mb, .mem_limit_mb, .disk_r, .disk_w, .net_rx, .net_tx] | all(num))'
+out=$(<"$tmp/contract/top.jsonl")
+check '[[ $(jq -sc "map([.project, .id, .cpu, .mem_mb, .mem_limit_mb, .disk_r, .disk_w, .net_rx, .net_tx])" <<< "$out") == "[[\"proj\",\"login-fix\",140.5,2100.25,8192,0,1.5,0.25,0.125],[\"proj\",\"docs\",3,512,8192,0,1.5,0.25,0.125]]" ]]' "top --json: tasks joined by container name; others, strings and stopped tasks left out"
+check 'jq -e "$TOP_SHAPE" <<< "$out" >/dev/null' "top --json: version 1 and the contract's fields and types"
+check '[[ $(cat "$tmp/rec.log") == "coi top --json -i 1 (unset)" ]]' "top --json: one coi call for all containers"
+out=$(cd "$tmp" && tp top --json)
+check '[[ $out == *login-fix* ]]' "top --json: works in any directory"
+head -c 200000 /dev/zero | tr '\0' x > "$tmp/pad"
+box_usage "$(box login-fix)" 1 2 | jq --rawfile pad "$tmp/pad" '.workspace = $pad' | jq -s . > "$tmp/top.json"
+check '[[ $(tp top --json | jq -r .id) == login-fix ]]' "top --json: coi output over the 128 KB limit of one argument"
+box_usage "$(box login-fix)" 1 null | jq -s . > "$tmp/top.json"; check '[[ -z $(tp top --json) ]]' "top --json: a null where a number belongs drops the row"
+echo '[]' > "$tmp/top.json"; check '[[ -z $(tp top --json) ]]' "top --json: no containers, no lines"
+echo 'not json' > "$tmp/top.json"; check '[[ -z $(tp top --json) ]]' "top --json: coi output that is not JSON gives no lines"
+echo '{"name":"x"}' > "$tmp/top.json"; check '[[ -z $(tp top --json) ]]' "top --json: not an array: no lines"
+refused tp top --json x
+refused tp top
+refused tp top nope
+refused tp top old   # no container
+{ printf '[{"container":"c","pid":607009,"user":"1","cpu_percent":0,"memory_mb":15.5,"command":"/sbin/init"},'
+  printf '{"container":"c","pid":609050,"user":"1","cpu_percent":1.25,"memory_mb":178.9,"command":"claude --agents {\\n  \\"r\\": \\u001b]0;pwned\\u0007x\\u202e\\ty\\n}%0400d"},' 0
+  printf '{"container":"c","pid":"x","cpu_percent":9,"memory_mb":1,"command":"bad pid"},'
+  printf '{"container":"c","pid":5,"cpu_percent":2.5,"memory_mb":1,"command":null}]\n'; } > "$tmp/top.procs"
+: > "$tmp/rec.log"
+out=$(tp top login-fix)
+check '[[ $(head -n1 <<< "$out") == *PID*CPU%*"MEM MB"*COMMAND && $(sed -n 2p <<< "$out") == *"  5  "*"2.5"* && $(sed -n 3p <<< "$out") == *609050*1.3*178.9*"claude --agents { "* && $(sed -n 4p <<< "$out") == *607009* && $(wc -l <<< "$out") == 4 ]]' "top <id>: busiest first, one line per process, bad rows dropped"
+check '[[ $out == *"]0;pwnedx y }"* && -z $(tr -d "\n" <<< "$out" | LC_ALL=C.UTF-8 grep "[[:cntrl:]]") && $out != *$'"'"'\xe2\x80\xae'"'"'* ]]' "top <id>: control characters of a command line are gone"
+check '[[ $(sed -n 3p <<< "$out" | cut -c28- | tr -d "\n" | wc -m) == 200 ]]' "top <id>: a long command is cut at 200 characters"
+check '[[ $(grep "^coi top" "$tmp/rec.log") == "coi top $(box login-fix) --json -i 1 (coi"*".toml)" ]]' "top <id>: coi top on the task's container, with cobi's coi config"
+: > "$tmp/top.procs"; refused tp top login-fix
+echo 'junk' > "$tmp/top.procs"; refused tp top login-fix
+out=$(tp top login-fix 2>&1 || true); check '[[ $out == *"unreadable"* ]]' "top <id>: unreadable coi output is an error, not a dump"
+
+: > "$tmp/rec.log"
+tp freeze api; tp unfreeze api
+check '[[ $(sed "s/ (.*//" "$tmp/rec.log") == "coi freeze $(box api)
+coi unfreeze $(box api)" ]]' "freeze, unfreeze: coi freeze and unfreeze on the task's container"
+: > "$tmp/rec.log"
+refused tp freeze; refused tp freeze nope; refused tp unfreeze nope; refused tp freeze api x; refused tp unfreeze; refused tp freeze '../x'
+check '[[ ! -s $tmp/rec.log ]]' "freeze, unfreeze: an unknown task or bad arguments freeze nothing"
+mark=$COBI_STATE/tasks/proj/api/frozen-by-user
+tp freeze api; check '[[ -f $mark ]]' "freeze: leaves the marker that tells watch it was you"
+tp unfreeze api; check '[[ ! -e $mark ]]' "unfreeze: removes it"
+FAKE_COI_FAIL=1 refused tp freeze api; check '[[ ! -e $mark ]]' "freeze: no marker when coi refused"
+tp freeze api; rec cobi kill api; check '[[ ! -e $mark ]]' "kill: removes the marker"
+# A frozen container: the agent's last report says working, ls and ls --json say frozen.
+mkdir -p "$tmp/frz"
+printf '#!/bin/sh\ncase "$*" in *csv*) echo FROZEN ;; *) echo %s ;; esac\n' "'[{\"name\":\"$(box login-fix)\",\"status\":\"Frozen\",\"last_used_at\":\"$(date -u -d '1 hour ago' +%FT%T).5Z\"}]'" > "$tmp/frz/incus"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$tmp/frz/notified" > "$tmp/frz/notify-send"
+chmod +x "$tmp/frz/incus" "$tmp/frz/notify-send"
+frz() { PATH=$tmp/frz:$PATH cobi "$@"; }
+# One round of the checks, with notifications on (COBI_NO_COI empty), for 3 seconds.
+frz_watch() { env COBI_NO_COI= PATH="$tmp/frz:$PATH" timeout 3 "$R/bin/cobi" watch >/dev/null 2>&1 </dev/null || true; }
+: > "$tmp/rec.log"
+out=$(env RECLOG="$tmp/rec.log" PATH="$tmp/topbin:$tmp/frz:$PATH" "$R/bin/cobi" freeze login-fix 2>&1) && out="ran: $out"
+check '[[ $out == *"proj/login-fix is already frozen"* && ! -s $tmp/rec.log && ! -e $COBI_STATE/tasks/proj/login-fix/frozen-by-user ]]' "freeze: a container that is already frozen is left alone, and its freeze does not read as yours"
+check '[[ $(frz ls | grep login-fix) == *" frozen "*FROZEN* ]]' "ls: a frozen container reads frozen in the state column"
+mark=$COBI_STATE/tasks/proj/login-fix/frozen-by-user
+check '[[ $(frz ls --json | jq -c ".tasks[] | select(.id == \"login-fix\") | [.state, .container_status, .frozen_by_user]") == "[\"frozen\",\"FROZEN\",false]" ]]' "ls --json: state frozen, and not by you"
+: > "$mark"
+check '[[ $(frz ls --json | jq -c ".tasks[] | select(.id == \"login-fix\") | .frozen_by_user") == true && $(front ls --json | jq -c "[.tasks[].frozen_by_user] | unique") == "[false]" ]]' "ls --json: frozen_by_user only while frozen, with the marker"
+: > "$tmp/frz/notified"; frz_watch
+check '! grep -q login-fix "$tmp/frz/notified"' "watch: no alarm for a freeze you ordered"
+rm "$mark"; : > "$tmp/frz/notified"; frz_watch
+check 'grep -q "login-fix frozen by coi security monitoring" "$tmp/frz/notified"' "watch: a freeze by coi's monitoring still alarms"
+# A marker that stayed while the container runs again must not hide the next freeze by coi.
+: > "$mark"; frz_watch   # login-fix is frozen in this stand-in: the marker stays
+check '[[ -f $mark ]]' "watch: the marker stays while the container is frozen"
+mkdir -p "$tmp/run"; printf '#!/bin/sh\necho %s\n' "'[{\"name\":\"$(box login-fix)\",\"status\":\"Running\",\"last_used_at\":\"$(date -u -d '1 hour ago' +%FT%T).5Z\"}]'" > "$tmp/run/incus"
+chmod +x "$tmp/run/incus"; cp "$tmp/frz/notify-send" "$tmp/run/"
+run_watch() { env COBI_NO_COI= PATH="$tmp/run:$PATH" timeout 3 "$R/bin/cobi" watch >/dev/null 2>&1 </dev/null || true; }
+run_watch
+check '[[ -f $mark ]]' "watch: a fresh marker stays while the container still reads as running (cobi freeze is under way)"
+touch -d '2 minutes ago' "$mark"; run_watch
+check '[[ ! -e $mark ]]' "watch: an old marker is forgotten once the container runs again"
+
 # .coi/ is coi's config: the agent must not get its own one in front of coi, in its clone or in the senior's.
 cfg() { mkdir -p "$1/.coi"; printf '[monitoring]\nenabled = false\n' > "$1/.coi/config.toml"; }
 start() { : > "$tmp/rec.log"; rc=0; out=$(TMUX='' COBI_NO_COI='' rec cobi start "$1" 2>&1) || rc=$?; }
@@ -854,6 +953,7 @@ fx=$R/tests/contract
 check 'jq -e "$LS_SHAPE" "$fx/ls.json" >/dev/null' "tests/contract/ls.json has the contract's shape"
 check 'jq -es "$EVENT_SHAPE" "$fx/events.jsonl" >/dev/null && [[ $(jq -r .kind "$fx/events.jsonl" | sort -u | tr "\n" " ") == "activity audit state " ]]' "tests/contract/events.jsonl has all three kinds in the contract's shape"
 check 'cmp -s "$tmp/contract/peek.txt" "$fx/peek.txt"' "tests/contract/peek.txt is what peek prints"
+check 'jq -es "length == 2 and all(.[]; $TOP_SHAPE)" "$fx/top.jsonl" >/dev/null' "tests/contract/top.jsonl has the contract's shape"
 # `cobi tmux` and window 1: a copy of cobi (it writes bin/cobi-tui), a fake go (writes the -o file, or fails) and a
 # fake tmux that logs every call.
 r=$tmp/r; mkdir -p "$r/bin" "$r/cmd/cobi-tui" "$tmp/ft" "$tmp/goroot/bin"

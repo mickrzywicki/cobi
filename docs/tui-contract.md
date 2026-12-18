@@ -1,8 +1,8 @@
 # What cobi-tui needs from cobi: contract version 1
 
-`cobi-tui` reads three commands of [`lib/api.sh`](../lib/api.sh). Examples of their output, written by `test.sh` from the
-real commands, are in [`tests/contract/`](../tests/contract/): `ls.json`, `events.jsonl`, `peek.txt`. `go test` reads
-them too.
+`cobi-tui` reads four commands of [`lib/api.sh`](../lib/api.sh). Examples of their output, written by `test.sh` from the
+real commands, are in [`tests/contract/`](../tests/contract/): `ls.json`, `events.jsonl`, `peek.txt`, `top.jsonl`. `go test`
+reads them too.
 
 Times are Unix seconds. Every JSON object starts from `"v":1` (the number): another version stops the TUI. A command
 that fails exits non-zero; the last line it wrote to stderr is shown to the user.
@@ -18,7 +18,8 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 {"v":1, "now":int,
  "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
            "container":str, "container_status":str, "window":int|null,
-           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool}],
+           "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool,
+           "frozen_by_user":bool}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
 
@@ -29,6 +30,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 | `senior_rounds` | senior reviews with notes in a row; starts over with your next message |
 | `reviews`, `senior_runs` | reviewer and senior runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
 | `senior_running` | true while a senior review of the task runs (its process is alive); `state` `senior` alone can also mean it is due. A cobi without it counts as false |
+| `frozen_by_user` | true while `state` is `frozen` and `cobi freeze` did it; false when coi's security monitoring (or a `coi freeze` by hand) did. A cobi without it counts as false |
 | `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
 | `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
 | `limits.hr` | when the 5 hour window resets |
@@ -56,6 +58,23 @@ Kept running, in any directory, and started again when it ends. Prints one objec
   have their own icons.
 - A `high` or `critical` audit event opens a popup, if it is at most a minute older than the TUI.
 
+## `cobi top --json`
+
+Run every 5 s, never two at once, in any directory, at most 20 s (coi samples for a second). Prints one object per line,
+at most 1 MB, for the tasks whose container runs or is frozen, in no fixed order; nothing when there is none:
+
+```
+{"v":1, "project":str, "id":str, "cpu":number, "mem_mb":number, "mem_limit_mb":number,
+ "disk_r":number, "disk_w":number, "net_rx":number, "net_tx":number}
+```
+
+`cpu` is percent of one core (140 means 1.4 cores), memory is in MB, `disk_*` and `net_*` in MB/s, all of
+them at least 0. Containers that are not cobi's are left out, and so is a task with any value that is not a plain
+number. A line the TUI cannot read is skipped.
+
+The command fails (non-zero) when coi does. The TUI then shows nothing new and says nothing: the numbers on screen are
+dropped 20 s after the last good read. The CPU history behind the sparkline (20 reads) lives in the TUI.
+
 ## `cobi peek <id>`
 
 Run every 1 s for the selected task while its live screen shows, at most 10 s, in `$COBI_PROJECTS/<project>`. Prints the
@@ -69,4 +88,4 @@ The same, every 2 s while the senior tab shows. Prints the log of the last senio
 ## Other commands the TUI runs
 
 These exist already: `cobi start <id> [--resume]`, `say <id>` (message on stdin), `diff <id> --color` (git colors into the pipe to `less -R`), `rm <id> [--force]` and
-`attach <id>`, `kill <id>` and `sync <id>` (a failure's last line on stderr is shown), all in `$COBI_PROJECTS/<project>`; and `tmux -L cobi`. The TUI runs no `coi`.
+`attach <id>`, `kill <id>`, `sync <id>`, `freeze <id>` and `unfreeze <id>` (a failure's last line on stderr is shown), all in `$COBI_PROJECTS/<project>`; `top <id>` (the processes in the task's container as a plain table, one line each, into `less -R`); and `tmux -L cobi`. The TUI runs no `coi`.

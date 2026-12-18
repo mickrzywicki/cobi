@@ -99,6 +99,8 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi say <id> [text]` | send a message; without text it reads stdin: `cobi say <id> < notes.md` |
 | `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); `apply` knows what it handed over and does not offer it back as the agent's work; with no agent running the bundle is still written and you are told to run it again after `cobi start` |
 | `cobi kill <id>` | kill the container at once (what `k` in `cobi-tui` does); the clone stays, `cobi start <id>` brings the agent back |
+| `cobi freeze <id>`, `cobi unfreeze <id>` | freeze the container (`p` in `cobi-tui`): its processes stop at once and keep their memory, no CPU is used; unfreeze resumes them. `freeze` refuses a container that is already frozen. `ls`, `watch` and the TUI show `frozen`. Your own freeze raises no alarm; one by coi's security monitoring still does |
+| `cobi top <id>` | the processes in the task's container, busiest first: PID, CPU %, memory, command (`t` in `cobi-tui`). The command lines are the agent's: control characters are removed, and each is cut to one line |
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig) |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
@@ -110,6 +112,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
+| `cobi top --json` | for frontends: CPU, memory, disk and network of every running agent's container, one JSON object a line (one `coi top` call for all) |
 | `cobi peek <id> [--senior]` | for frontends: the agent's current screen (`--senior`: the last senior review's log) as plain text |
 | `cobi events [--since <unix-ts>]` | for frontends: task states, the agent's tool calls and security events, one JSON object a line, until killed |
 | `cobi build` | optional, in a project: build, or rebuild, its image with its [language versions](#language-versions) |
@@ -200,6 +203,12 @@ seconds after it ends, unless you changed the tab or the task in the meantime. A
 The top right corner of that panel counts the task's reviews: `review N · senior M`, all
 reviewer and senior runs since it started (`r3 s1` when narrow, nothing when there is no room).
 
+Resources: under the live screen one line shows what the task's container uses, as `cobi top --json` reports it every 5
+seconds (one read at a time; if coi is slow or fails, the numbers just go away after 20 s):
+`cpu 140% ▁▃▇█▆  mem 2.1G/8G  disk r 3 w 40 MB/s  net 0.1 MB/s`. The sparkline is the last 20 CPU readings (100% is one
+core; it scales up when the container uses more). In a narrow panel the right end is left out. The task list shows
+`cpu 140% 2.1G` in each task's state line. A frozen task reads `■ frozen` (`frozen by you` when `p` did it).
+
 | Key | What it does |
 |---|---|
 | `↑` `↓` | choose a task |
@@ -209,6 +218,8 @@ reviewer and senior runs since it started (`r3 s1` when narrow, nothing when the
 | `m` | write the agent a message, `ctrl+s` sends it |
 | `s` | start its agent again, asks whether to continue the conversation |
 | `d` | `cobi diff` in `less`, in color; in delta when it is installed |
+| `t` | `cobi top`: the processes in its container, busiest first, in `less` |
+| `p` | freeze its container, or resume it when frozen (asks first). Resuming a task coi's monitoring froze warns you to read the audit pane first |
 | `u` | sync: give the agent the newest `origin/main` to merge (`cobi sync`), asks first |
 | `k`, `r` | kill the container, remove the task; both ask first |
 | `?`, `q` | help, quit |
@@ -289,7 +300,7 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 | Claude thinks forever at 0 tokens | see "Docker on the same machine" |
 | `Login expired` in a container | `/exit`, then `cobi start <id> --resume`: it gets a fresh copy of the host's login |
 | the agent cannot download something | its domain is not on the allowlist, see "Network allowlist" and "Make it yours" |
-| `frozen` in the task list | the container was paused (`coi freeze`, or `auto_pause_on_high = true`): `cobi audit` says why, `cobi kill <id>` ends it |
+| `frozen` in the task list | the container was paused: by you (`p`, `cobi freeze`: `cobi unfreeze <id>` resumes it) or by coi (`auto_pause_on_high = true`): `cobi audit` says why, `cobi kill <id>` ends it |
 | the senior never starts | window 1 of `cobi tmux` must be running (it runs the checks, also next to `cobi-tui`); their errors: `state/watch-checks.log` |
 
 ## Update and develop

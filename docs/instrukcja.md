@@ -147,6 +147,8 @@ przewija się całymi taskami i wybrany zawsze widać.
 jego końcu wraca na `live`. Nie wraca, jeśli w międzyczasie zmieniłeś zakładkę albo task. Przegląd innego taska niczego
 nie przełącza. Panel tmux obok agenta działa jak dotąd.
 
+**Zasoby.** Pod ekranem live jedna linia pokazuje, ile zużywa kontener taska, według `cobi top --json` co 5 sekund (zawsze jedno odczytanie naraz; gdy coi jest wolne albo zawodzi, liczby po 20 s po prostu znikają, bez komunikatów o błędach): `cpu 140% ▁▃▇█▆  mem 2.1G/8G  disk r 3 w 40 MB/s  net 0.1 MB/s`. Wykres to ostatnie 20 odczytów CPU (100% to jeden rdzeń; przy większym zużyciu skala rośnie). W wąskim panelu prawy koniec linii jest pomijany. Lista tasków pokazuje `cpu 140% 2.1G` w linii stanu każdego taska. Zamrożony task ma `■ frozen` (`frozen by you`, gdy zrobiło to `p`).
+
 W prawym górnym rogu tego panelu jest licznik `review N · senior M`: ile razy w sumie dla tego taska
 uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, licznika nie ma).
 
@@ -159,6 +161,8 @@ uruchomił się reviewer i senior (w wąskim oknie `r3 s1`, a gdy brak miejsca, 
 | `m` | wiadomość do agenta, `ctrl+s` wysyła |
 | `s` | uruchamia agenta od nowa, pyta, czy kontynuować rozmowę |
 | `d` | `cobi diff` w `less`, w kolorach; w delcie, gdy jest zainstalowana |
+| `t` | `cobi top`: procesy w kontenerze taska, od najbardziej obciążających, w `less` |
+| `p` | zamraża kontener taska albo go wznawia, gdy jest zamrożony (najpierw pyta). Przy wznawianiu taska zamrożonego przez monitoring coi ostrzega, żeby najpierw zajrzeć do panelu audit |
 | `u` | sync: agent dostaje najnowszy `origin/main` do scalenia (`cobi sync`), najpierw pyta |
 | `k`, `r` | ubicie kontenera, usunięcie taska; oba najpierw pytają |
 | `?`, `q` | pomoc, wyjście |
@@ -284,6 +288,8 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
 | `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). `apply` wie, co mu przekazano, i nie podaje tego z powrotem jako pracy agenta. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
 | `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
+| `cobi freeze <id>`, `cobi unfreeze <id>` | projekt | zamrożenie kontenera (to samo co `p` w cobi-tui): procesy stają od razu i zachowują pamięć, nie biorą CPU; `unfreeze` je wznawia. `freeze` odmawia, gdy kontener już jest zamrożony. `ls`, `watch` i TUI pokazują `frozen`. Własne zamrożenie nie wywołuje alarmu; zamrożenie przez monitoring bezpieczeństwa coi nadal tak |
+| `cobi top <id>` | projekt | procesy w kontenerze taska, od najbardziej obciążających: PID, CPU %, pamięć, polecenie (to samo co `t` w cobi-tui). Linie poleceń pisze agent: znaki sterujące są usuwane, każde polecenie to jedna linia przycięta do szerokości terminala (200 znaków, gdy wyjście nie jest terminalem) |
 | `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. Z zainstalowaną deltą (`git-delta`) w terminalu obok siebie, z kolorami składni (jej opcje z `[delta]` w gitconfig). Bez niej git sam koloruje; `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
 | `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
@@ -297,6 +303,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel starego okna watch, bez TUI) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |
 | `cobi ls --json` | wszędzie | dla frontendów: wszystkie taski i limity jako jeden dokument JSON |
+| `cobi top --json` | wszędzie | dla frontendów: CPU, pamięć, dysk i sieć kontenerów wszystkich działających agentów, jeden obiekt JSON na linię (jedno wywołanie `coi top` dla wszystkich) |
 | `cobi peek <id> [--senior]` | projekt | dla frontendów: bieżący ekran agenta (z `--senior`: log ostatniego przeglądu seniora) jako zwykły tekst |
 | `cobi events [--since <unix-ts>]` | wszędzie | dla frontendów: stany tasków, wywołania narzędzi agenta i zdarzenia bezpieczeństwa, jeden obiekt JSON na linię, aż do ubicia |
 | `cobi tmux` | wszędzie | sesja agentów (poza tmux) albo brakujące okna tasków (w tmux) |
@@ -316,7 +323,7 @@ trwa; uruchamiają go tylko sprawdzenia `cobi watch` (okno 1 z `cobi tmux` ma je
 | Claude w kontenerze pisze `Login expired · Please run /login` | coi kopiuje logowanie z hosta tylko przy starcie kontenera, a token na hoście się odświeżył. Wyjdź z Claude (`/exit`), potem `cobi start <id>`: nowy kontener dostanie świeżą kopię. Nie loguj się w kontenerze. |
 | Claude „myśli” bez końca, 0 tokenów, a na hoście internet działa (raz po restarcie komputera tak, raz nie) | Docker ustawił w firewallu `FORWARD policy drop` i odciął kontenery Incusa. Patrz [Docker i Incus na jednym komputerze](#docker-i-incus-na-jednym-komputerze). |
 | Ustawienia Claude z hosta (advisor, hooki, wtyczki, MCP, `CLAUDE.md`) nie działają w kontenerze | Tak ma być. cobi ma własną konfigurację, patrz [Konfiguracja Claude tylko dla cobi](#konfiguracja-claude-tylko-dla-cobi). |
-| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Ktoś zamroził kontener (`coi freeze`, albo `auto_pause_on_high = true` w `coi/config.toml`). Przyczynę pokaże `cobi audit`. Jeśli to fałszywy alarm: `cobi kill <id>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
+| Nie da się pisać w Claude, `cobi ls` pokazuje `FROZEN` | Kontener jest zamrożony: przez Ciebie (`p` w TUI, `cobi freeze`; wznowisz przez `p` albo `cobi unfreeze <id>`) albo przez coi (`auto_pause_on_high = true` w `coi/config.toml`). Przyczynę pokaże `cobi audit`. Jeśli to fałszywy alarm: `cobi kill <id>`, potem `cobi start <id>`, a w razie potrzeby korekta progów w `coi/config.toml`. |
 | Agent nie może pobrać pakietu albo strony | Domeny nie ma na allowliście. Sprawdź w `coi audit`, potem dopisz ją do `allowed_domains` w `coi/config.toml` albo, dla projektów z danym manifestem, w `coi/registries` (subdomeny wpisuje się osobno). |
 | Okno agenta zniknęło | Claude się zakończył. Uruchom go ponownie: `cobi start <id>`. |
 | `cobi rm` odmawia | Agent ma commity, których nie przejąłeś: `cobi diff <id>`. Porzucenie ich: `--force`. |

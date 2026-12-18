@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func screens(t *testing.T, m *model, f func(name string)) {
 	}
 	m.tab = tabLive
 	task, _ := m.selected()
-	for _, k := range []dialogKind{dlgHelp, dlgStart, dlgKill, dlgSync, dlgRemove, dlgForce, dlgMessage, dlgAlert} {
+	for _, k := range []dialogKind{dlgHelp, dlgStart, dlgKill, dlgSync, dlgRemove, dlgForce, dlgMessage, dlgAlert, dlgFreeze, dlgUnfreeze} {
 		m.dlg = dialog{kind: k, task: task, why: strings.Repeat("why it failed\n", 30)}
 		if len(m.hist.audit) > 0 {
 			m.dlg.alert = m.hist.audit[0]
@@ -104,6 +105,14 @@ func TestScreenFitsTheTerminal(t *testing.T) {
 	m, _ := testModel(t)
 	m.Update(m.peekCmd()())
 	m.screen = strings.Repeat(strings.Repeat("wide 漢字 ", 40)+"\n", 100)
+	data, err := os.ReadFile("testdata/top.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		m.gotTop(topMsg{use: parseTop(data)})
+	}
+	m.tasks[1].State, m.tasks[1].ContainerStatus, m.tasks[1].FrozenByUser = "frozen", "FROZEN", true
 	for i := range 40 {
 		m.Update(alert(t, "ticketing_app/export-csv", "info", strings.Repeat("long ", 60), testNow+i))
 	}

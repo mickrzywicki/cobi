@@ -252,6 +252,12 @@ settings, hooks, plugins and MCP servers are neither used nor changed.
 - `cobi try`, and anything you run after `cobi apply`, executes the agent's code **on your machine**. Read `cobi diff` first.
 - Don't open `state/` in an IDE and don't `cd` into it: editors and shell tools may run files the agent wrote.
 - The agent can read its own copy of your Claude login and use your limits. Nothing else of yours is in there.
+- Each container has at most 8 GiB of memory (above that the kernel kills a process inside it) and 2000 processes
+  (`[limits]` in `coi/config.toml`), so one agent cannot take the whole machine.
+- Experimental, being tested: `coi/experimental.toml` takes sudo and Docker away from the agent and denies kernel calls
+  that container escapes often use (io_uring, bpf, userfaultfd, keyrings). While that file exists, `cobi new` and
+  `cobi start` ask for every container whether to use it; no answer is no, senior reviews never use it. Packages then
+  come only from the image (`cobi build`). To drop the experiment, delete the file.
 - coi needs the `incus-admin` group and a passwordless sudo rule for `nft`. Both give programs running as you
   root-level power on the host. That is coi's design; agents in containers don't get it.
 

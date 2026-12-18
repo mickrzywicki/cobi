@@ -1,0 +1,11 @@
+# EXPERIMENTAL, being tested: cobi start and new ask for every container whether to use it.
+# Added to cobi's coi config for that container only (not for senior reviews). To drop the experiment, delete this
+# file: nothing else needs it.
+
+[security]
+# No sudo in the container: the agent cannot become root or apt install; packages come from the image (cobi build).
+# Also turns off Docker in the container (its socket would give root).
+passwordless_sudo = false
+# Denies kernel calls that container escapes often go through (io_uring, bpf, userfaultfd, keyrings); turns off
+# Docker too.
+reduce_kernel_surface = true

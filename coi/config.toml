@@ -38,6 +38,15 @@ file_read_rate_mb_per_sec = 200
 # the network allowlist and the missing keys; `cobi audit` shows each alert with the commands that ran.
 auto_pause_on_high = false
 
+# One agent must not take the whole machine: memory above the limit is OOM-killed inside the container, and a fork
+# bomb stops at max_processes. Builds and test runs (Go, node) stay far below both.
+[limits.memory]
+limit = "8GiB"
+enforce = "hard"
+
+[limits.runtime]
+max_processes = 2000
+
 [git]
 protected_branches = ["main", "master"]
 

@@ -2,6 +2,7 @@
 # shellcheck disable=SC2016,SC2034  # check() evals its single-quoted argument
 # Self-check for bin/cobi without coi/Incus: input validation, clone setup, diff/apply, rm guards.
 set -euo pipefail
+exec < /dev/null   # cobi asks some questions on stdin: no answer is no
 R=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export TMUX_TMPDIR=$tmp   # never your real cobi tmux server
@@ -404,6 +405,11 @@ rm "$tmp/img/images/$m"; run new k6
 check '[[ $rc == 0 && $did == "shell " && $out != *building* && $(grep -c "^hint: .*cobi build" <<< "$out") == 1 ]]' "new: never built, or the image deleted: no build, one hint"
 run start k2
 check '[[ $did == "shell " && $out != *hint:* && $out != *building* ]]' "start: never built: no build, no hint"
+# coi/experimental.toml is asked for per container; no answer is no.
+check '[[ $out != *"EXPERIMENTAL config on"* && $(cat "$tmp/img/coi.log") != *experimental* ]]' "start: no answer, no experimental config"
+: > "$tmp/img/coi.log"; out=$(TMUX= COBI_NO_COI= img start k2 <<< y 2>&1) || true
+x=$COBI_STATE/coi.$m.experimental.toml
+check '[[ $out == *"EXPERIMENTAL config on"* && $(cat "$tmp/img/coi.log") == *"[coi.$m.experimental.toml "* ]] && grep -qx "passwordless_sudo = false" "$x" && grep -q rubygems "$x"' "start: yes adds coi/experimental.toml to this container's config"
 cd "$COBI_PROJECTS/proj"; run new k7; cd "$A"
 check '[[ $rc == 0 && $did == "shell " && $out != *hint:* ]]' "new: a project without versions gets no hint"
 check '[[ $(cd "$tmp" && img doctor) != *"image cobi-"* ]]' "doctor outside a project says nothing about images"

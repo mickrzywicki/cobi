@@ -4,6 +4,10 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor ve
 
 ## Unreleased
 
+- Each agent container has at most 8 GiB of memory and 2000 processes, so one agent cannot take the whole machine.
+- Experimental: `coi/experimental.toml` (no sudo, no Docker, fewer kernel calls in the container). While it exists,
+  `cobi new` and `cobi start` ask for every container whether to use it; no answer is no. Delete it to drop the
+  experiment.
 - `cobi diff` in a terminal and `d` in the TUI use [delta](https://github.com/dandavison/delta) when it is installed: side by side, with syntax colors. delta drops escape sequences found in the agent's text, and the diff always opens in `less -R`, also when it is short.
 - `cobi doctor` lists optional programs as `opt` lines that say what is missing without them (delta, notify-send, Go for the TUI), and ends with one `sudo apt install` line for all missing packages. `notify-send` is now optional: without it you get a terminal bell. It also checks `perl`.
 

@@ -57,6 +57,16 @@ rubygems.org, `Cargo.toml` crates.io i tak dalej. `cobi new` i `cobi start` wypi
 listę. Domeny pochodzą tylko z tabeli, nigdy z plików projektu (prywatny rejestr z `Gemfile` nie zostanie dodany).
 Nowy język dopisujesz w tabeli: nazwa pliku, potem domeny. Każda domena to też droga na zewnątrz dla danych.
 
+### Limity i eksperymentalny config
+
+Każdy kontener ma najwyżej 8 GiB pamięci (powyżej jądro zabija proces w kontenerze) i 2000 procesów (`[limits]` w
+`coi/config.toml`), więc jeden agent nie zajmie całego komputera.
+
+`coi/experimental.toml` to config w fazie testów: agent nie ma sudo ani Dockera, a wywołania jądra, przez które często
+ucieka się z kontenera (io_uring, bpf, userfaultfd, keyringi), są zablokowane. Dopóki ten plik istnieje, `cobi new` i
+`cobi start` pytają przy każdym kontenerze, czy go użyć; brak odpowiedzi to nie, senior nigdy go nie używa. Pakiety są
+wtedy tylko z obrazu (`cobi build`). Żeby zrezygnować z eksperymentu, usuń ten plik.
+
 ## Układ pracy w tmux
 
 ```bash

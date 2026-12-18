@@ -64,12 +64,28 @@ Make it the same as in origin/$MAIN again (delete it if the project has none), t
   rm -f -- "$D/.task/status.json"   # stale state from the previous session
   coi_env
   [[ -z $NET_NOTE ]] || echo "$NET_NOTE"
+  experimental_config
   hide_inner_status
   if [[ -n ${TMUX:-} ]]; then
     tmux new-window -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi shell -w "$D" --slot 1 "${@:2}"
   else
     exec coi shell -w "$D" --slot 1 "${@:2}"
   fi
+}
+
+# coi/experimental.toml, while it exists: asks for every container whether to add it to COI_CONFIG. No answer (no
+# terminal) is no.
+experimental_config() {
+  local x=$R/coi/experimental.toml ans='' cfg new
+  [[ -f $x ]] || return 0
+  echo "EXPERIMENTAL config available for this container: no sudo, no Docker, fewer kernel calls ($x)"
+  read -rp "use it for this container? [y/N] " ans || true
+  [[ $ans == [yY] ]] || return 0
+  cfg=${COI_CONFIG%.toml}.experimental.toml
+  new=$(mktemp "$cfg.XXXXXX")
+  cat "$COI_CONFIG" "$x" > "$new" && mv -f -- "$new" "$cfg"
+  export COI_CONFIG=$cfg
+  echo "EXPERIMENTAL config on for this container"
 }
 
 # The agent runs in coi's own tmux inside the container; hide its status bar so only ours shows.

@@ -96,12 +96,18 @@ git push -u origin feature/login-fix
 cobi rm login-fix                # removes the containers and the clones
 ```
 
-- **`apply` says it would conflict?** It changed nothing. `cobi apply login-fix --agent` hands your branch to the agent,
-  which merges it and resolves the conflicts (and is reviewed and tested again); then `cobi apply login-fix` once more.
-  Or resolve them yourself: `--here`, then `--resolved`. When only Markdown files conflict, the agent merges without
-  tests and reviews.
-- **`main` moved on while the agent works?** `cobi sync login-fix` gives it the newest `origin/main` to merge, the same
-  way.
+- **Many tasks at once?** While `cobi watch` (the TUI window) runs, cobi checks every task against your `origin/main`
+  and against the other tasks of the project, and warns early about the files that would conflict: the `CONFLICTS`
+  column of `cobi ls` (`main:3 x-task:1`) and a red `⚠ main 3 · x-task 1` in the TUI, with the file names in the live
+  panel. It reads only your repo's copy of the agents' commits, and never fetches `origin` itself: `main` is as new as
+  your last `git fetch`, `cobi sync` or `cobi new`. No notification, only the marks.
+- **`apply` says it would conflict?** Your files are unchanged. cobi hands your branch to the agent, which merges it
+  and resolves the conflicts (starting the agent first, in the agents tmux, when it is not running), and says so; when
+  it is done, `cobi apply login-fix` applies cleanly. The reviewer and the tests run on that merge as usual; the senior
+  review does not (when it had already passed the agent's work and you have asked nothing new since), until you write to the agent. To do it yourself: `--here`, then `--resolved`. When only Markdown
+  files conflict, the agent merges without tests and reviews.
+- **`main` moved on while the agent works?** `cobi sync login-fix` (or `u` in the TUI) gives it the newest
+  `origin/main` to merge, the same way. Nothing syncs by itself.
 - **More work on the same task?** `cobi say` again. Only the new commits are offered at the next `diff` and `apply`.
 
 A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
@@ -114,20 +120,20 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi start <id> [--resume]` | start it again after `/exit` or a reboot; `--resume` continues the conversation |
 | `cobi attach <id>` | open the agent's session in this terminal |
 | `cobi say <id> [text]` | send a message; without text it reads stdin: `cobi say <id> < notes.md` |
-| `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); `apply` knows what it handed over and does not offer it back as the agent's work; with no agent running the bundle is still written and you are told to run it again after `cobi start` |
+| `cobi sync <id>` | give the agent the newest `origin/main`: a git bundle in its clone, and a message telling it to merge it (it deletes the bundle); `apply` knows what it handed over and does not offer it back as the agent's work; with no agent running, cobi starts it first (like `cobi start <id> --resume`, in a window of the agents tmux), waits until Claude runs, then sends the message; when it does not come up in 90 seconds you are told what to run |
 | `cobi kill <id>` | kill the container at once (what `k` in `cobi-tui` does); the clone stays, `cobi start <id>` brings the agent back |
 | `cobi freeze <id>`, `cobi unfreeze <id>` | freeze the container (`p` in `cobi-tui`): its processes stop at once and keep their memory, no CPU is used; unfreeze resumes them. `freeze` refuses a container that is already frozen. `ls`, `watch` and the TUI show `frozen`. Your own freeze raises no alarm; one by coi's security monitoring still does |
 | `cobi top <id>` | the processes in the task's container, busiest first: PID, CPU %, memory, command (`t` in `cobi-tui`). The command lines are the agent's: control characters are removed, and each is cut to one line |
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig), else in `less -R`: in a terminal the agent's text never reaches it raw |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
-| `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing, lists the files and offers `--agent` and `--here` |
-| `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly. When only `*.md` files conflict (here or in `sync`), the agent is told to merge without tests, reviewer and senior: its review gate checks that only Markdown was edited by hand in the merge, and the TUI shows `docs-only merge, no review`. In every case the agent keeps one commit message for the whole branch, which `apply` proposes |
+| `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing of yours, lists the files and does what `--agent` does, at once (see below); when the agent is done, run it again |
+| `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly. This is what plain `apply` does when it finds conflicts. When only `*.md` files conflict (here or in `sync`), the agent is told to merge without tests, reviewer and senior: its review gate checks that only Markdown was edited by hand in the merge, and the TUI shows `docs-only merge, no review`. With conflicts in code in work the senior had already passed, and you have asked nothing new since, the reviewer and the tests run as usual but the senior does not (`cobi senior <id>` still works): until you write to the agent or apply. A frozen container is not started by a hand-over: `cobi unfreeze <id>` first. In every case the agent keeps one commit message for the whole branch, which `apply` proposes |
 | `cobi apply <id> --here` | put the conflict markers into your files and resolve them yourself |
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
 | `cobi senior <id>` | run a senior review now |
 | `cobi test <id>` | run the project's tests on the agent's committed work, in a fresh container with the agent's network and image (at most 10 minutes; `x` in `cobi-tui`); [more below](#the-tester). `cobi test --set '<command>'` sets the test command of the project (`''` clears it), `cobi test --show` prints the one that is used |
 | `cobi rm <id> [--force]` | remove the task: its containers (also ones left by killed senior and test runs) and clones; refuses while there is work you have not applied |
-| `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks, a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
+| `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks (with the `CONFLICTS` column: the files that would conflict with `main` and other tasks, `-` for none), a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
 | `cobi audit`, `cobi limits` | coi's security events, Claude usage limits (`cobi tmux` shows both: the limits in the status bar, the events in `cobi-tui` or, without it, in a pane under `cobi watch`) |
 | `cobi ls --json` | for frontends: every task and the usage limits as one JSON document |
 | `cobi top --json` | for frontends: CPU, memory, disk and network of every running agent's container, one JSON object a line (one `coi top` call for all) |
@@ -372,7 +378,7 @@ shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean 
 ```
 
 Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`
-new/start/attach/say/sync/kill/rm, `review.sh` diff/try/apply, `senior.sh`, `tester.sh`, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
+new/start/attach/say/sync/kill/rm, `review.sh` diff/try/apply, `senior.sh`, `tester.sh`, `conflicts.sh` the early warning, `watch.sh` ls/watch, `tmux.sh`, `audit.sh`,
 `api.sh` the frontend commands, `image.sh` build (and `versions.py`, which reads version files), `doctor.sh`, shared helpers in `core.sh`) and run only on your machine. `box/` is mounted read-only into every container:
 what the agents run and read. `cmd/cobi-tui/` is the TUI in Go; `go.mod` ignores `state/`, so `go test ./...`
 and `go build ./...` never compile what agents wrote there.

@@ -64,9 +64,13 @@ Make it the same as in origin/$MAIN again (delete it if the project has none), t
   rm -f -- "$D/.task/status.json" "$T/frozen-by-user"   # stale state from the previous session
   coi_env
   [[ -z $NET_NOTE ]] || echo "$NET_NOTE"
-  experimental_config
+  [[ -n ${START_DETACHED:-} ]] || experimental_config   # no terminal to ask: no
   hide_inner_status
-  if [[ -n ${TMUX:-} ]]; then
+  if [[ -n ${START_DETACHED:-} ]]; then
+    # From a command that starts the agent itself: every container cobi creates lives in the agents session.
+    ensure_agents_session
+    tmux -L cobi new-window -d -t agents: -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi shell -w "$D" --slot 1 "${@:2}"
+  elif [[ -n ${TMUX:-} ]]; then
     tmux new-window -n "$P/$1" -e "COI_CONFIG=$COI_CONFIG" coi shell -w "$D" --slot 1 "${@:2}"
   else
     exec coi shell -w "$D" --slot 1 "${@:2}"
@@ -176,8 +180,24 @@ cmd_say() {
   tell_agent "$msg"
 }
 
+# The agent must run for a hand-over: starts it like `cobi start <id> --resume` when it does not (a window in the agents
+# tmux, not this terminal), and waits until Claude runs in it. $1: what to run again when that does not work out.
+ensure_agent() {
+  local i id=${T##*/}
+  ! agent_running || return 0
+  # incus exec fails in a frozen container too: cobi start would shut it down. Only you (or an unfreeze) decide that.
+  [[ $(container_state "$NAME") != FROZEN ]] || die "$P/$id is frozen (cobi audit shows why if coi did it): cobi unfreeze $id first, then $1 again"
+  echo "the agent is not running: starting it (cobi start $id --resume)"
+  START_DETACHED=1 cmd_start "$id" --resume
+  for ((i = 0; i < START_WAIT; i++)); do
+    if agent_running; then sleep "$START_SETTLE"; return 0; fi   # Claude is up, its prompt takes a moment
+    sleep 1
+  done
+  die "the agent did not start within $START_WAIT s: look with cobi attach $id, or cobi start $id --resume, then $1 again"
+}
+
 # Hands the agent a commit of yours: a git bundle of $2 in its clone, as $3, and a message $5 telling it what to do.
-# $1 is shown to you ("origin/main"), $4 is the command to run again when no agent is running.
+# $1 is shown to you ("origin/main"), $4 is the command to run again when the agent cannot be started (ensure_agent).
 # The clone is the agent's: its .git/config and hooks are its own, so the host runs no git there. The only write is one
 # file in the clone's root (never a subfolder: .task could be a symlink). It is made outside first, because git bundle
 # create follows a symlink at its target and would write through a link the agent planted; mv -T renames over the
@@ -196,29 +216,42 @@ hand_to_agent() {
   git -C "$TOP" update-ref "$REF/synced" "$sha"
   git -C "$TOP" update-ref "$REF/handed/$sha" "$sha"
   echo "$what (${sha:0:9}) is in the clone as $file"
-  agent_running || die "the agent is not running: cobi start ${T##*/} --resume, then $again again"
+  ensure_agent "$again"
   fetch_agent || die "cannot read agent branch"
   files=$(merge_conflicts "$sha")
   if [[ -n $files ]] && ! grep -qv '\.md$' <<< "$files"; then
+    rm -f -- "$T/merge-only"
     echo "$sha" > "$T/docs-merge"
     echo "only Markdown files conflict: no tests, reviewer or senior for this merge"
     msg="Docs-only merge (from cobi) of $sha: $5
 Only Markdown files conflict (${files//$'\n'/, }). Resolve them, delete the bundle (rm /workspace/$file: it must not be committed) and commit the merge. Do not run the tests or the reviewer, and leave .task/commit-msg as it is: it still describes the whole branch."
   else
-    rm -f -- "$T/docs-merge"
-    msg="$5
+    rm -f -- "$T/docs-merge" "$T/merge-only"
+    msg=$5
+    if [[ -n $files && $(cat "$T/senior-ok" 2>/dev/null) == "$(git -C "$TOP" rev-parse "$REF/agent")" \
+          && ! $D/.task/asked -nt $T/senior-ok ]]; then
+      # Conflicts in code, in work the senior has passed (LGTM on this very commit) and you have asked nothing new of
+      # since (.task/asked newer than the pass: that request is work the senior has not seen): the reviewer and the tests run on the merge as usual, the senior
+      # does not (senior_due). The prefix tells box/review-gate this is not a new request of yours (that would end the
+      # mark: .task/asked). Work the senior has not seen yet keeps its review, merge included.
+      echo "$sha" > "$T/merge-only"
+      msg="Merge (from cobi) of $sha: $5"
+      echo "conflicts in code: reviewer and tests as usual, no senior review for this merge"
+    fi
+    msg+="
 Resolve the conflicts, keeping what both sides changed, delete the bundle (rm /workspace/$file: it must not be committed), run the tests and commit. Then update .task/commit-msg so that it is still ONE message for the whole branch: never add a second one."
   fi
   tell_agent "$msg"
   echo "told the agent to merge it"
 }
 
-# Files that conflict when the agent merges $1 into its branch, one per line; nothing when it merges cleanly (or git
+# Files that conflict when the agent merges $1 into its branch ($2: that ref, $REF/agent unless given), one per line; nothing when it merges cleanly (or git
 # fails). Computed on your repo's copy of the agent's commits: no checkout, nothing of the agent's is run. Names that
 # git quotes (odd characters) end in a quote, so they never pass as Markdown.
 merge_conflicts() {
   local out rc=0
-  out=$(git -C "$TOP" merge-tree --write-tree --name-only --no-messages "$REF/agent" "$1" 2>/dev/null) || rc=$?
+  # A time limit: the watch checks run it on every new commit of every agent, and rename detection can take long.
+  out=$(timeout 30 git -C "$TOP" merge-tree --write-tree --name-only --no-messages "${2:-$REF/agent}" "$1" 2>/dev/null) || rc=$?
   (( rc != 1 )) || tail -n +2 <<< "$out" | sed '/^$/d' | sort -u
 }
 
@@ -296,6 +329,7 @@ cmd_rm() {
   git -C "$TOP" update-ref -d "$REF/agent" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/applied" 2>/dev/null || true
   git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
+  git -C "$TOP" update-ref -d "$REF/watch" 2>/dev/null || true
   git -C "$TOP" for-each-ref --format='delete %(refname)' "$REF/synced" "$REF/handed" | git -C "$TOP" update-ref --stdin
   rm -rf -- "$T"
   echo "removed $P/$1 (uncommitted work in the clone, if any, is gone)"

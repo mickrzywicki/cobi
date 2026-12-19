@@ -7,12 +7,14 @@ row() {
   local st=$ST tres tsha
   [[ $CS != FROZEN ]] || st=frozen   # the agent's last report says working, but nothing runs
   tester_read
-  echo "$P/$1 $BRANCH $st $BEAT $NAME $CS $(win_of "$1") $tres"
+  # Tabs between the cells: the conflicts column has spaces in it ("main:3 x-task:1").
+  printf '%s\t' "$P/$1" "$BRANCH" "$st" "$BEAT" "$NAME" "$CS" "$(win_of "$1")" "$tres"
+  conflicts_text
 }
 
 cmd_ls() {
   if [[ ${1:-} == --json ]]; then ls_json; return; fi
-  { echo TASK BRANCH STATE BEAT CONTAINER STATUS WINDOW TESTS; each_task row; } | column -t
+  { printf '%s\t' TASK BRANCH STATE BEAT CONTAINER STATUS WINDOW TESTS; echo CONFLICTS; each_task row; } | column -t -s $'\t'
 }
 
 # GNOME ignores the notification sound hint, so play the sound ourselves.
@@ -128,6 +130,7 @@ watch_check() {
     esac
     SEEN[$key]=$cur
   fi
+  conflicts_check "$1"   # last: it fetches and can take a moment
 }
 
 # What watch does besides drawing: state marks in tmux, notifications, the senior start. Runs next to the

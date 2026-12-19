@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -114,6 +115,7 @@ func TestScreenFitsTheTerminal(t *testing.T) {
 	}
 	m.tasks[1].State, m.tasks[1].ContainerStatus, m.tasks[1].FrozenByUser = "frozen", "FROZEN", true
 	m.tasks[2].DocsMerge = true
+	m.tasks[2].Conflicts = clashOf(t, `{"main":["`+strings.Repeat("wide 漢字/", 30)+`"],"tasks":[{"id":"a","files":["x","y"]},{"id":"b","files":["z"]},{"id":"c","files":["z"]}]}`)
 	for i := range 40 {
 		m.Update(alert(t, "ticketing_app/export-csv", "info", strings.Repeat("long ", 60), testNow+i))
 	}
@@ -308,5 +310,59 @@ func TestDocsMergeNote(t *testing.T) {
 	}
 	if got := strings.Join(m.taskLines(m.tasks[1], false, testNow, 120), "\n"); strings.Contains(got, "docs-only") {
 		t.Errorf("%q", got)
+	}
+}
+
+func clashOf(t *testing.T, s string) *clash {
+	t.Helper()
+	var c clash
+	if err := json.Unmarshal([]byte(s), &c); err != nil {
+		t.Fatal(err)
+	}
+	return &c
+}
+
+func TestConflictMark(t *testing.T) {
+	m, _ := testModel(t)
+	tk := m.tasks[1]
+	for _, c := range []*clash{nil, clashOf(t, `{"main":[],"tasks":[]}`)} {
+		tk.Conflicts = c
+		if got := conflictMark(tk); got != "" || len(conflictLines(tk)) != 0 {
+			t.Errorf("nothing conflicts: %q %q", got, conflictLines(tk))
+		}
+	}
+	tk.Conflicts = clashOf(t, `{"main":["a","b","c"],"tasks":[{"id":"x-task","files":["d"]}]}`)
+	if got := conflictMark(tk); got != "⚠ main 3 · x-task 1" {
+		t.Errorf("%q", got)
+	}
+	if got := strings.Join(m.taskLines(tk, false, testNow, 120), "\n"); !strings.Contains(got, "⚠ main 3 · x-task 1") {
+		t.Errorf("not in the list entry: %q", got)
+	}
+	tk.Conflicts = clashOf(t, `{"main":["a"],"tasks":[{"id":"b","files":["d"]},{"id":"c","files":["d"]},{"id":"d","files":["d"]},{"id":"e","files":["d"]}]}`)
+	if got := conflictMark(tk); got != "⚠ main 1 · b 1 · c 1 · +2" {
+		t.Errorf("%q", got)
+	}
+	if got := len(conflictLines(tk)); got != 3 {
+		t.Errorf("%d lines for five entries", got)
+	}
+}
+
+func TestConflictFilesInThePanel(t *testing.T) {
+	m, _ := testModel(t)
+	tk := m.tasks[0]
+	tk.Conflicts = clashOf(t, `{"main":["src/export.py","bad\u001b]0;pwned\u0007name"],"tasks":[{"id":"small-info-on-icon","files":["README.md"]}]}`)
+	got := sgr.ReplaceAllString(strings.Join(m.live(tk, 100, 20), "\n"), "")
+	for _, want := range []string{"conflicts with main: src/export.py, bad]0;pwnedname", "conflicts with small-info-on-icon: README.md"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if strings.ContainsAny(got, "\x07") {
+		t.Errorf("a control character got through: %q", got)
+	}
+	for rows := 1; rows < 12; rows++ { // however small the panel, it keeps its size
+		if n := len(m.live(tk, 100, rows)); n != rows {
+			t.Errorf("%d rows: %d lines", rows, n)
+		}
 	}
 }

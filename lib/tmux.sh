@@ -47,16 +47,28 @@ ensure_tui() {
   mv -f "$bin.tmp" "$bin"
 }
 
+# The agents session on cobi's own tmux server, with window 1 = cobi-tui (or watch).
+new_agents_session() {
+  tmux_plugins
+  pick_watch
+  COBI_ROOT=$R tmux -L cobi -f "$R/tmux/tmux.conf" new-session -d -s agents -n watch "$WIN_CMD"
+  watch_panes
+}
+
+# The agents session, made when it is not there. A new tmux server keeps the environment of the command that starts it
+# for every pane it opens later: not START_DETACHED of this one command, nor one project's coi config.
+ensure_agents_session() {
+  tmux -L cobi has-session -t agents 2>/dev/null \
+    || ( unset START_DETACHED COI_CONFIG COI_SENIOR_CONFIG COI_TEST_CONFIG; new_agents_session )
+}
+
 # Outside tmux: start (or resume) the `agents` session on cobi's own tmux server, window 1 = cobi-tui (or watch).
 # Inside tmux: open a window for every running task that has none yet.
 cmd_tmux() {
   if [[ -z ${TMUX:-} ]]; then
     local t=(tmux -L cobi) sock
     if ! "${t[@]}" has-session -t agents 2>/dev/null; then
-      tmux_plugins
-      pick_watch
-      COBI_ROOT=$R "${t[@]}" -f "$R/tmux/tmux.conf" new-session -d -s agents -n watch "$WIN_CMD"
-      watch_panes
+      new_agents_session
     else
       ensure_watch
     fi

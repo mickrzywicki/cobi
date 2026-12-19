@@ -52,6 +52,17 @@ type task struct {
 	Test            string   `json:"test"`           // the tester: pass, fail, timeout, running or none
 	TestSHA         string   `json:"test_sha"`       // the commit that result is about, "" for none
 	DocsMerge       bool     `json:"docs_merge"`     // the agent merges a commit with only Markdown conflicts: no review
+	Conflicts       *clash   `json:"conflicts"`      // would-be conflicts with main and other tasks; nil: not computed yet
+}
+
+// clash is the early warning of cobi watch: the files of the task that would conflict with origin/main, and with each
+// other task of its project. Every name comes from an agent.
+type clash struct {
+	Main  []string `json:"main"`
+	Tasks []struct {
+		ID    string   `json:"id"`
+		Files []string `json:"files"`
+	} `json:"tasks"`
 }
 
 type verdict struct {

@@ -88,6 +88,9 @@ func TestList(t *testing.T) {
 	if len(s.Tasks) != 4 || s.Limits == nil || s.Limits.H != 58 || s.Limits.D != 31.5 || *s.Limits.HR != 1797276320 {
 		t.Fatalf("got %+v", s)
 	}
+	if c := s.Tasks[0].Conflicts; c == nil || len(c.Main) != 1 || len(c.Tasks) != 1 || c.Tasks[0].ID != "small-info-on-icon" || len(c.Tasks[0].Files) != 2 || s.Tasks[1].Conflicts != nil {
+		t.Errorf("conflicts: %+v %+v", c, s.Tasks[1].Conflicts)
+	}
 	a, gone, stopped := s.Tasks[0], s.Tasks[2], s.Tasks[3]
 	if a.key() != "ticketing_app/export-csv" || *a.BeatMin != 2 || *a.Window != 3 || !a.Verdict.Ship || a.Reviews != 3 || a.SeniorRuns != 1 {
 		t.Errorf("first task: %+v", a)
@@ -328,6 +331,9 @@ func TestContractWithCobi(t *testing.T) {
 		if err := task.check(); err != nil || task.Branch == "" || task.State == "" {
 			t.Errorf("task %+v: %v", task, err)
 		}
+	}
+	if c := s.Tasks[0].Conflicts; c == nil || len(c.Main) != 1 || c.Main[0] != "src/export.py" || len(c.Tasks) != 1 || c.Tasks[0].ID != "docs" || s.Tasks[1].Conflicts != nil {
+		t.Errorf("conflicts %+v", c)
 	}
 	docs, login, old := s.Tasks[1], s.Tasks[2], s.Tasks[3]
 	if docs.Verdict == nil || !docs.Verdict.Ship || docs.Verdict.SHA == "" || login.Window == nil ||

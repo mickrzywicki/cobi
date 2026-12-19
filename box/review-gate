@@ -2,7 +2,7 @@
 # Claude Code hooks (inside the container) for the review loop:
 #   review-gate          Stop: before the agent hands over changed work, send it back once to run the reviewer.
 #   review-gate reset    UserPromptSubmit: a new prompt from the user re-arms the gate (a message from cobi's senior review,
-#                        review gate or tester re-arms it too, but is not a new request of the user).
+#                        review gate, tester or a merge of conflicts re-arms it too, but is not a new request of the user).
 #   review-gate verdict  SubagentStop: record the reviewer's verdict and the commit it saw (.task/verdict.json)
 #                        and count the run (.task/reviews); the host starts the senior review when it says Ship (cobi watch / cobi senior).
 # At most one block per user prompt: any later stop in the same turn passes and records the state as reviewed.
@@ -19,7 +19,7 @@ case ${1:-} in
   reset)
     case $(printf %s "$in" | jq -r '.prompt // ""' 2>/dev/null) in
       "<agent-message "*|"<task-notification"*) ;;   # a subagent talking, not the user
-      *"Senior review of the whole branch (round "*|"Review gate (from cobi): "*|"Tests (from cobi): "*) rm -f .task/gated ;;
+      *"Senior review of the whole branch (round "*|"Review gate (from cobi): "*|"Tests (from cobi): "*|"Merge (from cobi) of "*) rm -f .task/gated ;;
       *"Docs-only merge (from cobi) of "*)
         rm -f .task/gated
         printf %s "$in" | jq -r '.prompt' 2>/dev/null | grep -o 'Docs-only merge (from cobi) of [0-9a-f]\{40\}' | head -n1 \

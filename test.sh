@@ -7,6 +7,7 @@ R=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export TMUX_TMPDIR=$tmp   # never your real cobi tmux server
 export COBI_PROJECTS=$tmp/ws COBI_STATE=$tmp/state COBI_NO_COI=1 GIT_CONFIG_GLOBAL=$tmp/gitconfig
+export COBI_START_WAIT=1 COBI_START_SETTLE=0   # a hand-over waits this long for an agent it started
 # No sounds and no desktop pop-ups from the notifications of the commands under test.
 mkdir -p "$tmp/quiet"; for c in pw-play paplay notify-send; do printf '#!/bin/sh\n' > "$tmp/quiet/$c"; chmod +x "$tmp/quiet/$c"; done
 export PATH=$tmp/quiet:$PATH
@@ -110,7 +111,7 @@ before=$(git rev-parse refs/task/proj/t1/applied); head=$(git rev-parse HEAD)
 refused cobi apply t1                                    # real conflict
 check '[[ $(git rev-parse refs/task/proj/t1/applied) == "$before" && $(git rev-parse HEAD) == "$head" && -z $(git status --porcelain) && ! -e .git/MERGE_MSG ]] && ! git rev-parse -q --verify refs/task/proj/t1/pending >/dev/null' "a real conflict changes no file, no index, no ref"
 out=$(cobi apply t1 2>&1 || true)
-check '[[ $out == *"would conflict in:"*"  g"* && $out == *"cobi apply t1 --agent"* && $out == *"cobi apply t1 --here"*"--resolved"* ]]' "a real conflict lists the files and both ways on"
+check '[[ $out == *"would conflict in:"*"  g"* && $out == *"cobi apply t1 applies cleanly"* && $out == *"cobi apply t1 --here"*"--resolved"* && $out == *"did not start"* ]]' "a real conflict lists the files, hands the branch over (no agent here to start) and says --here is the other way"
 refused cobi apply t1 --here                             # the old way
 check '[[ $(git rev-parse refs/task/proj/t1/applied) == "$before" && -n $(git diff --name-only --diff-filter=U) ]]' "--here keeps the applied ref and leaves markers"
 refused cobi apply t1 --resolved                         # unmerged paths left
@@ -187,7 +188,8 @@ rm -f "$RG/.task/gated"
 mkdir -p "$tmp/bin"; cat > "$tmp/bin/coi" <<'EOF'
 #!/usr/bin/env bash
 [[ $1 == run && $2 == -w ]] || exit 2
-S=$3; { echo "branch=$(git -C "$S" branch --show-current) remotes=$(git -C "$S" remote | wc -l) main=$(git -C "$S" rev-parse main) head=$(git -C "$S" rev-parse HEAD) hooks=$(test -e "$S/.claude" && echo yes || echo no)"
+S=$3; D0=$(dirname "$S"); stat -c %.9Y "$D0/senior.lock/pid" > "$D0/lock-mtime"; sleep 0.3
+{ echo "branch=$(git -C "$S" branch --show-current) remotes=$(git -C "$S" remote | wc -l) main=$(git -C "$S" rev-parse main) head=$(git -C "$S" rev-parse HEAD) hooks=$(test -e "$S/.claude" && echo yes || echo no)"
 echo "${FAKE_VERDICT:-SENIOR VERDICT: LGTM}"; } | jq -Rsc '{type: "result", result: .}'
 EOF
 chmod +x "$tmp/bin/coi"
@@ -195,7 +197,8 @@ T1=$COBI_STATE/tasks/proj/t1; echo 6 > "$T1/test-auto"   # the tester has had it
 tip=$(git -C "$C" rev-parse HEAD); base=$(git rev-parse origin/main)
 PATH=$tmp/bin:$PATH cobi senior t1 >/dev/null
 check '[[ $(head -1 "$T1/senior.md") == "branch=ai/t1 remotes=0 main=$base head=$tip hooks=no" ]]' "senior gets a fresh clone: agent tip, base as main, no remotes, no agent files"
-check '[[ $(cat "$T1/senior") == "$tip 0" && ! -e $T1/senior-clone && ! -e $T1/senior.lock ]]' "senior LGTM recorded, clone and lock cleaned up"
+check '[[ $(stat -c %.9Y "$T1/senior-ok") == $(cat "$T1/lock-mtime") && $(stat -c %.9Y "$T1/senior-ok") != $(stat -c %.9Y "$T1/senior") ]]' "senior LGTM: its pass is dated from the start of the run, not the end (a request during the run is newer)"
+check '[[ $(cat "$T1/senior") == "$tip 0" && $(cat "$T1/senior-ok") == "$tip" && ! -e $T1/senior-clone && ! -e $T1/senior.lock ]]' "senior LGTM recorded (and as a pass of that commit), clone and lock cleaned up"
 printf '{"sha":"%s","ship":true}' "$tip" > "$C/.task/verdict.json"
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) && $(cat "$T1/senior-runs") == 1 ]]' "auto senior skips a commit it already reviewed, and only a run is counted"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/coi.dead"; printf '#!/bin/sh\necho %s\nexit 1\n' "'{\"type\":\"system\",\"subtype\":\"init\"}'" > "$tmp/bin/coi.limit"
@@ -216,7 +219,7 @@ touch -d '1 minute' "$C/.task/asked"
 check '[[ $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) == *LGTM* ]]' "a new message from the user starts a new count of rounds"
 rm "$C/.task/asked"; echo "x 1" > "$T1/senior"
 PATH=$tmp/bin:$PATH FAKE_VERDICT="SENIOR VERDICT: CHANGES" refused cobi senior t1 --auto   # no agent here to send the notes to
-check '[[ $(cat "$T1/senior") == "$tip 2" ]]' "last round is counted, its notes are sent too"
+check '[[ $(cat "$T1/senior") == "$tip 2" && ! -e $T1/senior-ok ]]' "last round is counted, its notes are sent too, and the pass is gone"
 echo "x 1" > "$T1/senior"; auto=$(cat "$T1/senior-auto"); echo 6 > "$T1/senior-auto"
 check '[[ -z $(PATH=$tmp/bin:$PATH cobi senior t1 --auto) ]]' "auto senior stops after SENIOR_AUTO_MAX runs, whatever the agent writes"
 echo "$auto" > "$T1/senior-auto"
@@ -305,7 +308,7 @@ check '[[ $(cut -d" " -f1,2,4 "$X/test-result") == "pass $xtip 0" && $(cut -d" "
 check '[[ ! -e $X/test-clone && ! -e $X/test.lock && $(<"$X/test.log") == *"all good"* ]]' "test: clone and lock are gone, the log stays"
 check '[[ $(tail -1 "$FAKE_LOG") == "$X/test-clone|"*"./test.sh" && $(tail -1 "$FAKE_LOG") == *"/opt/go/bin"* ]]' "test: runs the guessed command with bash -c in the clone, with the Go of the agents"
 check '[[ $(tcobi ls --json | jq -c ".tasks[] | select(.id == \"x1\") | [.test, .test_sha]") == "[\"pass\",\"$xtip\"]" ]]' "ls --json: test and test_sha"
-check '[[ $(tcobi ls | grep -w x1) == *" pass" ]]' "ls shows the result"
+check '[[ $(tcobi ls | grep -w x1) =~ pass\ +-$ ]]' "ls shows the result, and no conflicts as -"
 FAKE_TEST=fail refused tcobi test x1
 check '[[ $(cut -d" " -f1,2,4 "$X/test-result") == "fail $xtip 1" && $(tcobi ls --json | jq -r ".tasks[] | select(.id == \"x1\") | .test") == fail ]]' "test: a failing run is a fail, with its exit code"
 FAKE_TEST=timeout COBI_TEST_MAX=0 refused tcobi test x1
@@ -820,15 +823,19 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","container","container_status","docs_merge","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","test","test_sha","tester_runs","verdict","window"]
+    keys == ["beat_min","branch","conflicts","container","container_status","docs_merge","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","state","test","test_sha","tester_runs","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
     and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean" and (.docs_merge | type) == "boolean"
+    and (.conflicts == null or (.conflicts | keys == ["main","tasks"] and (.main | type == "array" and all(str)) and (.tasks | type == "array"
+      and all(.[]; keys == ["files","id"] and (.id | str) and (.files | type == "array" and all(str))))))
     and (.tester_runs | int) and (.test | IN("pass","fail","timeout","none","running")) and (.test_sha == null or (.test_sha | str and test("^[0-9a-f]{40}$")))
     and (.verdict == null or (.verdict | keys == ["sha","ship"] and (.sha | str) and (.ship | type) == "boolean")))
   and (.limits == null or (.limits | keys == ["d","h","hr","ts"] and (.h | type) == "number" and (.d | type) == "number"
     and (.hr == null or (.hr | int)) and (.ts | int)))'
 
+# What the early warning (lib/conflicts.sh) wrote for one task; the others have not been computed yet (null).
+echo '{"main":["src/export.py"],"tasks":[{"id":"docs","files":["README.md","docs/usage.md"]}]}' > "$COBI_STATE/tasks/proj/api/conflicts"
 mkdir "$COBI_STATE/tasks/proj/docs/senior.lock"; echo $$ > "$COBI_STATE/tasks/proj/docs/senior.lock/pid"   # a live review
 front ls --json > "$tmp/contract/ls.json"
 check 'jq -e "$LS_SHAPE" "$tmp/contract/ls.json" >/dev/null' "ls --json: version 1 and the contract's fields and types"
@@ -841,6 +848,7 @@ check '[[ $(jq -c ".limits | [.h, .d]" "$tmp/contract/ls.json") == "[42.3,95]" ]
 check '[[ $(jq -c "[.tasks[] | [.id, .reviews, .senior_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0,0],[\"docs\",3,1],[\"login-fix\",0,0],[\"old\",0,0]]" && $(jq -c "[.tasks[] | [.id, .tester_runs]] | sort" "$tmp/contract/ls.json") == "[[\"api\",0],[\"docs\",2],[\"login-fix\",0],[\"old\",0]]" ]]' "ls --json: review and tester counts, 0 where there is none"
 check '[[ $(jq -c "[.tasks[] | select(.senior_running) | .id]" "$tmp/contract/ls.json") == "[\"docs\"]" ]]' "ls --json: senior_running while the review's process lives"
 check '[[ $(jq -c "[.tasks[] | [.id, .test] | join(\" \")] | sort" "$tmp/contract/ls.json") == "[\"api running\",\"docs pass\",\"login-fix none\",\"old none\"]" && $(jq -r ".tasks[] | select(.id == \"docs\") | .test_sha" "$tmp/contract/ls.json") == $(git -C "$(clone docs)" rev-parse HEAD) && $(jq -r ".tasks[] | select(.id == \"api\") | .test_sha" "$tmp/contract/ls.json") == $(git -C "$(clone api)" rev-parse HEAD) && $(jq -r ".tasks[] | select(.id == \"old\") | .test_sha" "$tmp/contract/ls.json") == null ]]' "ls --json: the test result and its commit, running while the lock's process lives"
+check '[[ $(jq -c "[.tasks[] | [.id, .conflicts]] | sort" "$tmp/contract/ls.json") == "[[\"api\",{\"main\":[\"src/export.py\"],\"tasks\":[{\"id\":\"docs\",\"files\":[\"README.md\",\"docs/usage.md\"]}]}],[\"docs\",null],[\"login-fix\",null],[\"old\",null]]" ]]' "ls --json: conflicts as written, null where nothing was computed"
 echo 999999999 > "$COBI_STATE/tasks/proj/docs/senior.lock/pid"   # left by a crash
 check '[[ $(front ls --json | jq ".tasks[] | select(.id == \"docs\") | .senior_running") == false ]]' "ls --json: a stale senior lock is not a running review"
 rm -r "$COBI_STATE/tasks/proj/docs/senior.lock" "$COBI_STATE/tasks/proj/api/test.lock"
@@ -1002,14 +1010,25 @@ cat > "$tmp/rec/incus" <<'EOF2'
 #!/bin/sh
 # `incus exec <box> ... -- <command>`: log the command; pgrep says whether the agent runs (FAKE_AGENT=1).
 [ "$1" != image ] || exit 1   # no project image
+[ "$1" != list ] || { [ -z "$FAKE_STATE" ] || echo "$FAKE_STATE"; exit 0; }   # no container, or FAKE_STATE (FROZEN)
 while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
 echo "$*" >> "$RECLOG"
 case $1 in
-  pgrep) [ -n "$FAKE_AGENT" ] ;;
+  pgrep) [ -n "$FAKE_AGENT" ] || [ -e "${FAKE_UP:-/nonexistent}" ] ;;   # FAKE_UP: the agent that cobi started
   tmux) [ "$2" != load-buffer ] || cat > "$RECLOG.said" ;;
 esac
 EOF2
-chmod +x "$tmp/rec/coi" "$tmp/rec/incus"
+# cobi's tmux: logs, says whether the agents session exists (FAKE_SESSION, 0 = yes), and a new window runs Claude.
+cat > "$tmp/rec/tmux" <<'EOF2'
+#!/bin/sh
+echo "tmux $*" >> "$RECLOG.tmux"
+case "$*" in
+  *has-session*) exit "${FAKE_SESSION:-0}" ;;
+  *new-window*) [ -z "$FAKE_UP" ] || touch "$FAKE_UP" ;;
+esac
+exit 0
+EOF2
+chmod +x "$tmp/rec/coi" "$tmp/rec/incus" "$tmp/rec/tmux"
 rec() { RECLOG=$tmp/rec.log PATH=$tmp/rec:$PATH "$@"; }
 : > "$tmp/rec.log"
 rec cobi kill api
@@ -1198,7 +1217,7 @@ bundle=$(clone api)/cobi-main.bundle
 tree() { find "$(clone api)/.git" -printf '%p %T@ %s\n' | sort; }
 before=$(tree); : > "$tmp/rec.log"; rm -f "$tmp/rec.log.said"
 rc=0; out=$(rec cobi sync api 2>&1) || rc=$?
-check '[[ $rc != 0 && $out == *"not running"*"cobi sync api"* && ! -e $tmp/rec.log.said ]]' "sync: without an agent it still writes the bundle, says how to go on, and tells nobody"
+check '[[ $rc != 0 && $out == *"starting it"*"did not start"*"cobi sync api"* && ! -e $tmp/rec.log.said && ! -e $COBI_STATE/tasks/proj/api/merge-only ]]' "sync: without an agent it still writes the bundle, tries to start it, says how to go on, and tells nobody"
 check '[[ $(git bundle list-heads "$bundle") == "$new refs/remotes/origin/main" ]]' "sync: the bundle has origin's main, not your local branch"
 git init -q "$tmp/agentside"
 check 'git -C "$tmp/agentside" fetch -q "$bundle" +refs/remotes/origin/main:refs/remotes/host/main && [[ $(git -C "$tmp/agentside" rev-parse host/main) == $new ]]' "sync: the agent can fetch the bundle into another ref than main"
@@ -1252,12 +1271,12 @@ sed -i 's/^8$/8mine/' z; git commit -qam mine8
 sed -i 's/^8$/8agent/' "$CF/z"; git -C "$CF" commit -qam agent8
 head=$(git rev-parse HEAD); applied=$(git rev-parse $REFCF/applied)
 out=$(cobi apply cf 2>&1 || true)
-check '[[ $out == *"would conflict in:"*"  z"* && $out == *"--agent"* && $out == *"--here"* && $(git rev-parse HEAD) == $head && -z $(git status --porcelain) && $(git rev-parse $REFCF/applied) == $applied ]]' "dry run: a real conflict names the file and changes nothing"
+check '[[ $out == *"would conflict in:"*"  z"* && $out == *"applies cleanly"* && $out == *"--here"* && $(git rev-parse HEAD) == $head && -z $(git status --porcelain) && $(git rev-parse $REFCF/applied) == $applied ]]' "dry run: a real conflict names the file and changes nothing"
 # --agent: your branch goes to the agent as a bundle, the same way sync does it.
 tree() { find "$CF/.git" -printf '%p %T@ %s\n' | sort; }
 before=$(tree); : > "$tmp/rec.log"; rm -f "$tmp/rec.log.said"
 rc=0; out=$(rec cobi apply cf --agent 2>&1) || rc=$?
-check '[[ $rc != 0 && $out == *"not running"*"cobi apply cf --agent"* && ! -e $tmp/rec.log.said ]]' "--agent: without an agent it still writes the bundle, says how to go on, and tells nobody"
+check '[[ $rc != 0 && $out == *"did not start"*"cobi apply cf --agent"* && ! -e $tmp/rec.log.said ]]' "--agent: without an agent it still writes the bundle, says how to go on, and tells nobody"
 check '[[ $(git bundle list-heads "$CF/cobi-branch.bundle") == "$(git rev-parse HEAD) HEAD" && $(git rev-parse $REFCF/synced) == $(git rev-parse HEAD) ]]' "--agent: the bundle has your current branch, and is written down as handed over"
 check '[[ $(tree) == "$before" && $(git rev-parse HEAD) == $head && -z $(git status --porcelain) ]]' "--agent: nothing in the clone's .git and nothing of yours was touched"
 : > "$tmp/rec.log"; FAKE_AGENT=1 rec cobi apply cf --agent > "$tmp/out"
@@ -1316,6 +1335,133 @@ git commit -qm cf5
 cobi rm cf --force >/dev/null
 check '[[ -z $(git for-each-ref refs/task/proj/cf) ]]' "rm deletes the refs sync and --agent wrote"
 git switch -q feature; git branch -qD cfbr
+
+# Early warning: which files would conflict with origin/main and with the other tasks (lib/conflicts.sh). watch computes
+# it, from your repo's copy of the agents' commits; ls only reads it.
+(cd "$tmp/other" && git pull -q origin main && seq 6 > k && git add k && git commit -qm k && git push -q origin main)
+git fetch -q origin; git switch -q -c warn origin/main
+cobi new ka >/dev/null; cobi new kb >/dev/null; cobi new kc >/dev/null
+KA=$(clone ka); KB=$(clone kb); KC=$(clone kc); TA=$COBI_STATE/tasks/proj/ka; TB=$COBI_STATE/tasks/proj/kb; TC=$COBI_STATE/tasks/proj/kc
+sed -i 's/^2$/2ka/' "$KA/k"; git -C "$KA" commit -qam ka2
+sed -i 's/^2$/2kb/' "$KB/k"; echo b > "$KB/only-b"; git -C "$KB" add only-b; git -C "$KB" commit -qam kb
+echo c > "$KC/c"; git -C "$KC" add c; git -C "$KC" commit -qam kc
+# Two rounds of the watch checks, as cobi watch runs them (each_task conflicts_check), without its loop. A task's
+# branch is fetched by its own check, so the first round can still miss what a later task of it brings: the second finds it.
+round() {
+  bash -c 'set -euo pipefail; R=$1; STATE=$COBI_STATE; PROJECTS=$COBI_PROJECTS; STALE_MIN=20; TEST_MAX=600
+    for m in core session review senior tester conflicts watch; do . "$R/lib/$m.sh"; done; each_task conflicts_check; each_task conflicts_check' _ "$R"
+}
+conf() { jq -c "$2" "$COBI_STATE/tasks/proj/$1/conflicts"; }
+check '[[ $(front ls --json | jq -c "[.tasks[] | select(.id | test(\"^k[abc]$\")) | .conflicts]") == "[null,null,null]" && $(front ls | grep "^proj/ka ") =~ \ -$ ]]' "conflicts: null in ls --json and - in ls until watch has computed them"
+FH=$(git rev-parse --git-path FETCH_HEAD); fh=$(cat "$FH" 2>/dev/null || true)
+round
+check '[[ $(conf ka .) == "{\"main\":[],\"tasks\":[{\"id\":\"kb\",\"files\":[\"k\"]}]}" && $(conf kb .) == "{\"main\":[],\"tasks\":[{\"id\":\"ka\",\"files\":[\"k\"]}]}" && $(conf kc .) == "{\"main\":[],\"tasks\":[]}" ]]' "conflicts: two tasks that edit the same line name that file, in both; a task that conflicts with nobody has empty lists"
+check '[[ $(front ls --json | jq -c ".tasks[] | select(.id == \"ka\") | .conflicts.tasks") == "[{\"id\":\"kb\",\"files\":[\"k\"]}]" && $(front ls | grep "^proj/ka ") == *"kb:1" && $(front ls | grep "^proj/kc ") =~ \ -$ ]]' "conflicts: ls --json has them, ls shows kb:1, and - for the task without any"
+check '[[ $(cat "$FH" 2>/dev/null || true) == "$fh" ]]' "conflicts: the fetches of the checks leave your FETCH_HEAD alone"
+check '[[ -z $(git status --porcelain) && $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] && ! git rev-parse -q --verify refs/task/proj/ka/agent >/dev/null' "conflicts: nothing of yours is touched, and the ref that senior, tester and apply read is not moved by the checks"
+# origin/main moves, and the early warning follows only what you fetched.
+(cd "$tmp/other" && git pull -q origin main && sed -i 's/^2$/2main/' k && git commit -qam k2 && git push -q origin main)
+mt=$(stat -c %.9Y "$TA/conflicts"); before=$(git rev-parse origin/main)
+round
+check '[[ $(git rev-parse origin/main) == "$before" && $(conf ka .main) == "[]" && $(stat -c %.9Y "$TA/conflicts") == "$mt" ]]' "conflicts: cobi never fetches origin by itself, and with no sha changed the file is not recomputed"
+git fetch -q origin; round
+check '[[ $(conf ka .main) == "[\"k\"]" && $(conf kb .main) == "[\"k\"]" && $(conf kc .main) == "[]" && $(front ls | grep "^proj/ka ") == *"main:1 kb:1" ]]' "conflicts: after your fetch, the files that conflict with origin/main (ls: main:1 kb:1)"
+# What was computed for a pair of commits is kept: another task's new commit costs its own pairs only.
+kbsha=$(git rev-parse refs/task/proj/kb/watch)
+sed -i "s/^\(.\{40\} $kbsha\) .*/\1 [\"cached\"]/" "$TA/conflicts.pairs"
+echo c2 > "$KC/c2"; git -C "$KC" add c2; git -C "$KC" commit -qm kc2; touch -d '2 minutes ago' "$TC/conflicts.fetched"; round
+check '[[ $(conf ka ".tasks[0].files") == "[\"cached\"]" && $(conf ka .main) == "[\"k\"]" && $(git rev-parse refs/task/proj/kc/watch) == $(git -C "$KC" rev-parse HEAD) ]]' "conflicts: a pair whose commits did not change is not computed again, though another task's commit changed the key"
+# Agent work: fetched about once a minute, the cache follows the shas. A file named with escape sequences: no raw ones.
+e=$'x\e]0;pwned\ax'
+echo a > "$KA/only-b"; echo a > "$KA/$e"; git -C "$KA" add -A; git -C "$KA" commit -qm more
+echo b > "$KB/$e"; git -C "$KB" add -- "$e"; git -C "$KB" commit -qm morekb
+touch "$TA/conflicts.fetched" "$TB/conflicts.fetched"; round
+check '[[ $(conf ka ".tasks[0].files | length") == 1 ]]' "conflicts: a branch is fetched only once a minute, the old result stays until then"
+touch -d '2 minutes ago' "$TA/conflicts.fetched" "$TB/conflicts.fetched"; round
+check '[[ $(conf ka ".tasks[0].files | length") == 3 && $(conf ka ".tasks[0].files[]") == *only-b* ]]' "conflicts: the new commits are seen after the fetch"
+check '[[ $(front ls --json | printable; echo $?) == 0 && $(front ls) != *$'"'"'\e'"'"'* && $(front ls --json) != *\\u001b* ]]' "conflicts: file names with escape sequences come out quoted, never raw"
+# What the file says is checked again when it is read: caps, bad ids, control characters, anything else is null.
+jq -nc --arg long "$(head -c 500 /dev/zero | tr '\0' n)" '{main: ([$long] + [range(100) | "f\(.)"]), tasks: ([range(15) | {id: "t\(.)", files: ["x"]}] + [{id: "../x", files: ["y"]}, {id: "ok", files: []}])}' > "$TC/conflicts"
+check '[[ $(front ls --json | jq -c ".tasks[] | select(.id == \"kc\") | .conflicts | [(.main | length), (.tasks | length), ([.main[] | length] | max), (.tasks[0].id)]") == "[30,10,120,\"t0\"]" ]]' "conflicts: at most 30 names of 120 characters and 10 tasks, bad ids dropped"
+jq -nc '{main: ["a\u001b[31mb"], tasks: []}' > "$TC/conflicts"
+check '[[ $(front ls --json | jq -c ".tasks[] | select(.id == \"kc\") | .conflicts.main") == "[\"a[31mb\"]" ]]' "conflicts: control characters are dropped from the names"
+echo '{"main": 5' > "$TC/conflicts"
+check '[[ $(front ls --json | jq -c ".tasks[] | select(.id == \"kc\") | .conflicts") == null && $(front ls | grep "^proj/kc ") =~ \ -$ ]]' "conflicts: a broken file reads as null"
+echo '{"main":["s"],"tasks":[]}' > "$tmp/victim"; rm -f "$TC/conflicts"; ln -s "$tmp/victim" "$TC/conflicts"
+check '[[ $(front ls --json | jq -c ".tasks[] | select(.id == \"kc\") | .conflicts") == null ]]' "conflicts: a symlinked file is not read"
+rm -f "$TC/conflicts" "$TC/conflicts.key"; round
+check '[[ $(conf kc .) == "{\"main\":[],\"tasks\":[]}" ]]' "conflicts: a task whose file is gone gets it again"
+cobi rm kb --force >/dev/null; round
+check '[[ $(conf ka .tasks) == "[]" && ! -e $TB ]]' "conflicts: a removed task is not listed any more"
+cobi rm kc --force >/dev/null
+
+# apply with conflicts hands your branch to the agent by itself (and starts it, when it does not run); the senior
+# review is left out of that merge.
+git reset -q --hard origin/main   # on warn, with the 2main of origin/main: ka's 2ka cannot apply
+: > "$tmp/rec.log"; rm -f "$tmp/rec.log.said" "$tmp/rec.log.tmux"; head=$(git rev-parse HEAD)
+FAKE_AGENT=1 rec cobi apply ka > "$tmp/out" 2>&1
+check '[[ ! -e $TA/merge-only && $(cat "$tmp/rec.log.said") == "Merge the user'"'"'s branch"* ]]' "apply with conflicts in work the senior has not seen: no lighter review, the senior sees the merge too"
+echo "$(git -C "$KA" rev-parse HEAD) 0" > "$TA/senior"   # no verdict line, or notes answered by a message of yours: "<tip> 0" is no pass
+FAKE_AGENT=1 rec cobi apply ka >/dev/null 2>&1
+check '[[ ! -e $TA/merge-only ]]' "apply with conflicts: a senior state of <tip> 0 without a pass of that commit (senior-ok): no lighter review"
+echo "$(git -C "$KA" rev-parse HEAD) 0" > "$TA/senior"; git -C "$KA" rev-parse HEAD > "$TA/senior-ok"   # the senior passed the tip
+touch "$KA/.task/asked"; touch -d '1 minute ago' "$TA/senior-ok"   # ... and you asked for more since
+FAKE_AGENT=1 rec cobi apply ka >/dev/null 2>&1
+check '[[ ! -e $TA/merge-only ]]' "apply with conflicts: a request of yours since the senior's pass is work it has not seen: no lighter review"
+touch -d '1 hour ago' "$KA/.task/asked"; touch "$TA/senior-ok"   # the request is older than the pass
+: > "$tmp/rec.log"; rm -f "$tmp/rec.log.said"
+FAKE_AGENT=1 rec cobi apply ka > "$tmp/out" 2>&1
+check '[[ $(git rev-parse HEAD) == "$head" && -z $(git status --porcelain) ]] && grep -q "would conflict in:" "$tmp/out" && grep -q "cobi apply ka applies cleanly" "$tmp/out" && grep -q "cobi apply ka --here" "$tmp/out"' "apply with conflicts: nothing of yours is changed, and it says what happens and how to do it yourself"
+check '[[ $(cat "$tmp/rec.log.said") == "Merge (from cobi) of $head: Merge the user'"'"'s branch"*"git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"*"ONE message for the whole branch"* && $(git bundle list-heads "$KA/cobi-branch.bundle") == "$head HEAD" ]]' "apply with conflicts: does what --agent does at once, with no flag"
+check '[[ $(cat "$TA/merge-only") == "$head" && $(git rev-parse refs/task/proj/ka/synced) == "$head" ]]' "apply with conflicts: marks the merge for a lighter review and writes down what was handed over"
+check '[[ ! -e "$tmp/rec.log.tmux" ]]' "apply with conflicts: a running agent is not started again"
+# The senior review: not for this merge, until you write to the agent or apply.
+rm -f "$TA/senior"   # (it said LGTM on this tip above: that alone would keep it from being due)
+KATIP=$(git -C "$KA" rev-parse HEAD); printf '{"sha":"%s","ship":true}' "$KATIP" > "$KA/.task/verdict.json"; echo 6 > "$TA/test-auto"; rm -f "$KA/.task/asked"
+due_of() { T=$1 D=$2 SENIOR_AUTO_MAX=6 SENIOR_ROUNDS=2 TEST_AUTO_MAX=6 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; senior_due' _ "$R"; }
+check '! due_of "$TA" "$KA"' "merge-only: the senior is not due for a merge of conflicts cobi handed over, though the reviewer said Ship and the tests are done"
+rm "$TA/merge-only"; check 'due_of "$TA" "$KA"' "merge-only: ... and it is, without the mark (the test itself works)"
+echo "$head" > "$TA/merge-only"; touch -d '1 minute ago' "$TA/merge-only"; touch "$KA/.task/asked"
+check 'due_of "$TA" "$KA"' "merge-only: a message from you (.task/asked newer than the mark) brings the senior back"
+touch "$TA/merge-only"; touch -d '1 minute ago' "$KA/.task/asked"
+check '! due_of "$TA" "$KA"' "merge-only: an older message of yours does not"
+# An apply ends the mark, and the Ship it held is not due for the senior any more (it is for work you took).
+echo "$head" > "$TA/merge-only"; touch "$TA/merge-only"; touch -d '1 minute ago' "$KA/.task/asked"
+T=$TA D=$KA bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/review.sh"; end_merge_only' _ "$R"
+check '[[ ! -e $TA/merge-only && $(cat "$TA/senior-unreviewed") == "$KATIP" ]] && ! due_of "$TA" "$KA"' "merge-only: the apply ends it, and the senior does not start on the merge you just took"
+# A new tmux server keeps the environment of what starts it for all its panes: the session is made without the
+# hand-over's own variables and the project's coi config. One that exists is left alone.
+mkdir -p "$tmp/envtmux"; printf '#!/bin/sh\nexit "${FT_SESSION:-1}"\n' > "$tmp/envtmux/tmux"; chmod +x "$tmp/envtmux/tmux"
+mksession() {
+  PATH=$tmp/envtmux:$PATH bash -c 'set -euo pipefail; R=$1; out=$2; for m in core tmux; do . "$R/lib/$m.sh"; done
+    new_agents_session() { echo "START_DETACHED=${START_DETACHED-unset} COI_CONFIG=${COI_CONFIG-unset} SENIOR=${COI_SENIOR_CONFIG-unset} TEST=${COI_TEST_CONFIG-unset}" > "$out"; }
+    export START_DETACHED=1 COI_CONFIG=a COI_SENIOR_CONFIG=b COI_TEST_CONFIG=c
+    ensure_agents_session
+    echo "after: START_DETACHED=$START_DETACHED COI_CONFIG=$COI_CONFIG" >> "$out"' _ "$R" "$tmp/ns-env"
+}
+rm -f "$tmp/ns-env"; mksession
+check '[[ $(head -1 "$tmp/ns-env") == "START_DETACHED=unset COI_CONFIG=unset SENIOR=unset TEST=unset" && $(tail -1 "$tmp/ns-env") == "after: START_DETACHED=1 COI_CONFIG=a" ]]' "a new agents session starts without START_DETACHED and the coi config, which the command itself keeps"
+rm -f "$tmp/ns-env"; FT_SESSION=0 mksession
+check '[[ $(cat "$tmp/ns-env") == "after: START_DETACHED=1 COI_CONFIG=a" ]]' "an agents session that exists is left alone"
+# The review gate does not take the hand-over for a message of yours.
+gate_in() { printf '{"prompt":"%s"}' "$1" | gate reset; }
+rm -f "$RG/.task/asked"; : > "$RG/.task/gated"; gate_in "Merge (from cobi) of $side: merge it"
+check '[[ ! -e $RG/.task/gated && ! -e $RG/.task/asked ]]' "review-gate: a merge of conflicts from cobi re-arms the gate, and is no new request of yours"
+gate_in "please also fix the docs"
+check '[[ -e $RG/.task/asked ]]' "review-gate: a message of yours still is one"
+rm -f "$RG/.task/asked"
+# The agent is not running: cobi starts it (cobi start --resume, a window in the agents tmux), waits, then hands over.
+git -C "$KA" rev-parse HEAD > "$TA/senior-ok"
+rm -f "$KA/cobi-branch.bundle"; : > "$tmp/rec.log"; rm -f "$tmp/rec.log.said" "$tmp/rec.log.tmux" "$tmp/up"
+FAKE_STATE=FROZEN FAKE_UP=$tmp/up refused rec env -u COBI_NO_COI "$R/bin/cobi" apply ka
+check '[[ ! -e $tmp/rec.log.tmux ]]' "apply with conflicts: a frozen container is not started again by a hand-over"
+FAKE_UP=$tmp/up rec env -u COBI_NO_COI "$R/bin/cobi" apply ka > "$tmp/out" 2>&1 || { cat "$tmp/out"; echo "FAIL: apply could not start the agent"; exit 1; }
+check 'grep -q "^tmux -L cobi has-session -t agents" "$tmp/rec.log.tmux" && grep -q "^tmux -L cobi new-window -d -t agents: -n proj/ka -e COI_CONFIG=.* coi shell -w $KA --slot 1 --resume$" "$tmp/rec.log.tmux" && ! grep -q "new-session" "$tmp/rec.log.tmux"' "apply with conflicts, agent not running: starts it like cobi start --resume, in a window of the agents session"
+check '[[ $(cat "$tmp/rec.log.said") == "Merge (from cobi) of $head: "* && $(<"$tmp/out") == *"starting it"*"told the agent to merge it"* ]]' "... waits until Claude runs, then sends the merge message"
+check 'grep -q "tmux send-keys.*Enter" "$tmp/rec.log"' "... through the same tmux paste as say"
+git reset -q --hard origin/main; git switch -q feature; git branch -qD warn
+cobi rm ka --force >/dev/null
+check '[[ -z $(git for-each-ref refs/task/proj/ka refs/task/proj/kb refs/task/proj/kc) ]]' "rm deletes the refs of the early warning tasks"
 
 # The committed contract files: written again on request, and always checked against the same shapes.
 [[ -z ${COBI_FIXTURES:-} ]] || { mkdir -p "$R/tests/contract"; cp "$tmp"/contract/* "$R/tests/contract/"; }

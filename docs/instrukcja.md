@@ -189,10 +189,18 @@ git push -u origin feature/login-fix
 cobi rm login-fix                  # 8. sprzątanie (odmówi, jeśli coś nie zostało przejęte)
 ```
 
-- **`apply` zgłasza konflikty?** Niczego nie zmienił. `cobi apply login-fix --agent` przekazuje agentowi Twoją gałąź: on
-  ją scala, rozwiązuje konflikty (i znów przechodzi review i testy), potem jeszcze raz `cobi apply login-fix`. Albo
-  sam: `--here`, a po poprawkach `--resolved`. Gdy konflikty są tylko w plikach Markdown, agent scala bez testów i review.
-- **`main` poszedł do przodu?** `cobi sync login-fix` daje agentowi najnowszy `origin/main` do scalenia, tak samo.
+- **Wiele tasków naraz?** Dopóki działa `cobi watch` (okno z TUI), cobi sprawdza każdy task względem Twojego `origin/main`
+  i względem pozostałych tasków projektu i wcześnie ostrzega, które pliki by się pokłóciły: kolumna `CONFLICTS` w
+  `cobi ls` (`main:3 x-task:1`) i czerwone `⚠ main 3 · x-task 1` w TUI, a nazwy plików w panelu live. Czyta tylko kopię
+  commitów agentów w Twoim repo i sam nigdy nie robi `fetch` z `origin`: `main` jest tak świeży jak Twój ostatni `git fetch`,
+  `cobi sync` albo `cobi new`. Bez powiadomienia, tylko znaczniki.
+- **`apply` zgłasza konflikty?** Twoje pliki zostają bez zmian. cobi przekazuje agentowi Twoją gałąź: on ją scala i
+  rozwiązuje konflikty (gdy agent nie działa, cobi najpierw go uruchamia w tmuksie agentów) i mówi Ci o tym; gdy skończy,
+  `cobi apply login-fix` przechodzi czysto. Reviewer i testy działają na tym merge'u jak zwykle, senior nie (jeśli
+  wcześniej przepuścił już pracę agenta, a Ty od tamtej pory o nic nowego nie prosiłeś), dopóki nie napiszesz do agenta. Samemu: `--here`, a po poprawkach `--resolved`. Gdy konflikty są tylko w plikach Markdown, agent
+  scala bez testów i review.
+- **`main` poszedł do przodu?** `cobi sync login-fix` (albo `u` w TUI) daje agentowi najnowszy `origin/main` do scalenia,
+  tak samo. Nic nie synchronizuje się samo.
 - **Dalsza praca w tym samym tasku?** Znowu `cobi say`. Przy następnym `diff` i `apply` widać tylko nowe commity.
 
 **Propozycja commit message.** Po review agent pisze opis całej gałęzi w stylu historii projektu i pokazuje go w podsumowaniu.
@@ -279,13 +287,25 @@ Możesz po `apply` sam poprawić kod i zacommitować. Kolejne `apply` przenosi t
 
 ### Konflikt przy `apply`
 
-Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopii indeksu (to samo `git apply --3way`, które zrobiłby naprawdę). Przy konflikcie **nic nie zmienia**: ani plików, ani indeksu, ani zakładki „przejęte”. Wypisuje pliki i dwie drogi:
+Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopii indeksu (to samo `git apply --3way`, które zrobiłby naprawdę). Przy konflikcie **nic nie zmienia**: ani plików, ani indeksu, ani zakładki „przejęte”. Wypisuje pliki i od razu robi to, co `--agent` (zwykły `apply` nie wymaga żadnej flagi), a Ty możesz też zrobić to sam:
 
-- `cobi apply <id> --agent`: Twoja bieżąca gałąź (same commity, bez niezacommitowanych zmian) idzie do agenta jako paczka `cobi-branch.bundle`, tak samo jak przy `sync`. Agent scala ją ze swoją pracą i rozwiązuje konflikty. Gdy skończy, `cobi apply <id>` przechodzi czysto. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz.
+- `cobi apply <id> --agent` (to samo robi zwykły `apply` z konfliktem): Twoja bieżąca gałąź (same commity, bez niezacommitowanych zmian) idzie do agenta jako paczka `cobi-branch.bundle`, tak samo jak przy `sync`. Agent scala ją ze swoją pracą i rozwiązuje konflikty. Gdy skończy, `cobi apply <id>` przechodzi czysto. Gdy agent nie działa, cobi uruchamia go sam (jak `cobi start <id> --resume`, w oknie tmuksa agentów), czeka, aż Claude ruszy (do 90 s), i dopiero wtedy wysyła wiadomość; jeśli nie ruszy, paczka i tak leży w klonie, a cobi mówi, co uruchomić. Zamrożonego kontenera nie uruchamia: najpierw `cobi unfreeze <id>`. To samo dotyczy `cobi sync`.
+- Przy konfliktach w kodzie, w pracy, którą senior już przepuścił (LGTM) i o którą od tamtej pory nic nowego nie prosiłeś, reviewer i testy działają na tym merge'u jak zwykle, **senior nie** (cobi zapisuje to w katalogu tasku, w `merge-only`). Wraca, gdy napiszesz do agenta nową wiadomość albo po udanym `apply`; `cobi senior <id>` ręcznie działa zawsze. Po zielonych testach dostajesz zwykłe powiadomienie. Praca, której senior jeszcze nie widział, zachowuje jego review (razem z merge'em). Konflikty tylko w plikach `*.md` zostają jak były: bez testów i bez reviewera.
 - `cobi apply <id> --here`: dawne zachowanie. Znaczniki konfliktu (`<<<<<<<`) trafiają do Twoich plików i zmiany **nie** są uznane za przejęte. Rezygnacja: `git reset --hard` (wracasz do stanu sprzed `apply`, które wymaga czystego drzewa, więc nic swojego nie tracisz). Rozwiązanie: popraw pliki, `git add`, potem `cobi apply <id> --resolved`.
 
 `--resolved` odmawia, dopóki w plikach (także dodanych przez `git add`) zostały nierozwiązane ścieżki albo same znaczniki konfliktu, i wymienia pliki. `git add` kasuje stan „unmerged”, więc znaczniki sprawdzane są w treści. Cobi nie instaluje w Twoim repo żadnego hooka.
 - `cobi rm` odmówi, dopóki taki konflikt nie zostanie rozwiązany (albo dasz `--force`).
+
+### Wczesne ostrzeżenie o konfliktach
+
+Przy wielu taskach naraz nie chcesz dowiadywać się o konflikcie dopiero przy `apply`. Gdy działa `cobi watch` (okno 1 w `cobi tmux`), jego sprawdzenia liczą dla każdego tasku, bez udziału agenta, `git merge-tree --write-tree --name-only` w Twoim repo, na kopii commitów agenta (`refs/task/<projekt>/<id>/watch`, własny ref sprawdzeń, żeby nie ruszać `agent`, który czytają senior, tester i `apply`; nigdy git w jego klonie):
+
+- task kontra `refs/remotes/origin/main`: pliki, które by się pokłóciły,
+- task kontra każdy inny task tego samego projektu: to samo.
+
+Wynik leży w katalogu tasku (`conflicts`, poza klonem) razem z kluczem z sha, od których zależy (`conflicts.key`): liczy się od nowa tylko wtedy, gdy któreś z nich się zmieniło. Gałąź agenta jest pobierana najwyżej raz na minutę, nie w każdej rundzie co 5 s. **cobi sam nie robi `git fetch origin`**: ostrzeżenie idzie za tym, co Ty pobrałeś albo co pobrały `cobi sync` i `cobi new`. Nazwy plików pochodzą od agenta: bez znaków sterujących, najwyżej 120 znaków, 30 plików na listę i 10 innych tasków.
+
+Gdzie to widać: kolumna `CONFLICTS` w `cobi ls` (`main:3 x-task:1`, `-` gdy nic), w `cobi ls --json` pole `conflicts` (`{"main": [...], "tasks": [{"id": ..., "files": [...]}]}`, `null`, dopóki nic nie policzono), w `cobi-tui` czerwone `⚠ main 3 · x-task 1` we wpisie tasku i nazwy plików w panelu live. Powiadomienia na pulpit nie ma, tylko znaczniki.
 
 ### Gdy `main` się przesunie
 
@@ -310,13 +330,13 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi attach <id>` | projekt | wejście do tmux agenta w kontenerze |
 | `cobi say <id> "tekst"` | projekt | wpisanie tekstu agentowi |
 | `cobi say <id> < plik` | projekt | wklejenie pliku (np. uwag z review) jako jednej wiadomości |
-| `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). `apply` wie, co mu przekazano, i nie podaje tego z powrotem jako pracy agenta. Bez działającego agenta paczka też powstaje; po `cobi start` uruchom komendę jeszcze raz |
+| `cobi sync <id>` | projekt | agent dostaje najnowszy `origin/main`: paczka git w jego klonie i wiadomość, żeby ją scalił (i usunął paczkę). `apply` wie, co mu przekazano, i nie podaje tego z powrotem jako pracy agenta. Gdy agent nie działa, cobi uruchamia go sam (jak `cobi start <id> --resume`, w tmuksie agentów), czeka do 90 s, aż Claude ruszy, i wysyła wiadomość; jeśli nie ruszy, mówi, co uruchomić |
 | `cobi kill <id>` | projekt | natychmiastowe ubicie kontenera (to samo co `k` w watch); klon zostaje, `cobi start <id>` uruchomi agenta od nowa |
 | `cobi freeze <id>`, `cobi unfreeze <id>` | projekt | zamrożenie kontenera (to samo co `p` w cobi-tui): procesy stają od razu i zachowują pamięć, nie biorą CPU; `unfreeze` je wznawia. `freeze` odmawia, gdy kontener już jest zamrożony. `ls`, `watch` i TUI pokazują `frozen`. Własne zamrożenie nie wywołuje alarmu; zamrożenie przez monitoring bezpieczeństwa coi nadal tak |
 | `cobi top <id>` | projekt | procesy w kontenerze taska, od najbardziej obciążających: PID, CPU %, pamięć, polecenie (to samo co `t` w cobi-tui). Linie poleceń pisze agent: znaki sterujące są usuwane, każde polecenie to jedna linia przycięta do szerokości terminala (200 znaków, gdy wyjście nie jest terminalem) |
 | `cobi diff <id> [--color]` | projekt | nieprzejęte commity i ryzykowne pliki. Z zainstalowaną deltą (`git-delta`) w terminalu obok siebie, z kolorami składni (jej opcje z `[delta]` w gitconfig). Bez niej w `less -R` (w terminalu tekst agenta nigdy nie trafia do niego surowy); `--color` koloruje też do potoku (np. `cobi diff <id> --color \| less -R`) |
 | `cobi try <id> [komenda]` | projekt | kod agenta w Twoim repo do testów, bez akceptacji |
-| `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic nie zmienia, wypisuje pliki i proponuje `--agent` albo `--here` |
+| `cobi apply <id>` | projekt | przejęcie zmian jako staged (scalanie 3-way). Najpierw próba na kopii indeksu: przy konflikcie nic Twojego nie zmienia, wypisuje pliki i od razu robi to, co `--agent` (uruchamia agenta, gdy nie działa); gdy skończy, uruchom `apply` jeszcze raz. `--here`: sam |
 | `cobi apply <id> --agent` | projekt | Twoja bieżąca gałąź idzie do agenta jako paczka git (jak przy `sync`); agent ją scala i rozwiązuje konflikty, potem `cobi apply <id>` przechodzi czysto. Gdy konflikty są tylko w plikach `*.md` (tu albo w `sync`), agent scala bez testów, reviewera i seniora: jego bramka review sprawdza, że w merge'u ręcznie zmieniono tylko Markdown, a TUI pokazuje `docs-only merge, no review`. Zawsze agent trzyma jeden commit message na całą gałąź i to on trafia do `apply` |
 | `cobi apply <id> --here` | projekt | znaczniki konfliktu trafiają do Twoich plików, rozwiązujesz je sam |
 | `cobi apply <id> --resolved` | projekt | po `--here` i poprawkach: uznanie zmian za przejęte; odmawia, dopóki w plikach zostały znaczniki konfliktu |
@@ -325,7 +345,7 @@ Gdy Ty i agent zmieniliście te same linie, `apply` najpierw sprawdza to na kopi
 | `cobi test --set '<polecenie>'` | projekt | polecenie testów tego projektu (zapisane w `state/`, nigdy w repo); `''` je kasuje |
 | `cobi test --show` | projekt | pokazuje polecenie, które będzie użyte: Twoje albo zgadnięte z `origin/main` |
 | `cobi rm <id> [--force]` | projekt | usunięcie kontenerów (także pozostawionych przez przerwane przebiegi seniora i testera) i klonów |
-| `cobi ls` | wszędzie | tabela tasków |
+| `cobi ls` | wszędzie | tabela tasków, z kolumną `CONFLICTS`: pliki, które by się pokłóciły z `main` i z innymi taskami (`main:3 x-task:1`, `-` gdy nic) |
 | `cobi watch` | wszędzie | awaryjnie, gdy `cobi-tui` się nie zbuduje: prosta tabela na żywo i powiadomienia, bez klawiszy (`Ctrl-C` kończy) |
 | `cobi audit` | wszędzie | log audytu wszystkich tasków (dolny panel starego okna watch, bez TUI) |
 | `cobi limits` | wszędzie | limity Claude (5h / 7d) jako fragment paska tmux |

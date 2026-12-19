@@ -1,12 +1,18 @@
 # shellcheck shell=bash
 # Senior review: a fresh headless Claude on a fresh clone, started by the host.
 
+# $T/senior-ok: the commit the senior last passed (LGTM); gone after notes or a run with no verdict. hand_to_agent asks it.
+# Its time is the start of the run (the lock's pid file), when the tip was read: a request of yours during the run is newer.
+# True after the agent was handed code conflicts to merge (hand_to_agent wrote $T/merge-only): the reviewer and the
+# tests run as usual, the senior does not. A message from you (review-gate writes .task/asked) ends it, as does an apply.
+merge_only() { [[ -f $T/merge-only && ! $D/.task/asked -nt $T/merge-only ]]; }
+
 # Cheap check for watch (no git): the reviewer said Ship on a commit the senior has not reviewed yet, the tester
 # passed it (or has nothing to run: tester_passed), no senior run or test run is going on, and the senior has not
 # sent notes back SENIOR_ROUNDS times since your last message.
 senior_due() {
   local sha='' ship='' last='' rounds=0
-  ! senior_running && ! tester_running && read_verdict || return 1
+  ! senior_running && ! tester_running && ! merge_only && read_verdict || return 1
   (( $(read_count "$T/senior-auto") < SENIOR_AUTO_MAX )) || return 1
   senior_count
   # senior-unreviewed: cmd_senior could not review this Ship: it is for an older commit than the agent's tip (--auto
@@ -155,9 +161,9 @@ cmd_senior() {
   # An automatic run's mark only stops a run that died before its review; a manual run leaves what is there.
   [[ -z $auto || -z $verdict ]] || rm -f "$T/senior-unreviewed"
   case $verdict in
-    LGTM) echo "$tip 0" > "$T/senior"; notify "$P/$1" senior_ok "$(win_of "$1")" ;;
+    LGTM) echo "$tip 0" > "$T/senior"; echo "$tip" > "$T/senior-ok"; touch -r "$T/senior.lock/pid" "$T/senior-ok"; notify "$P/$1" senior_ok "$(win_of "$1")" ;;
     CHANGES)
-      rounds=$((rounds + 1)); echo "$tip $rounds" > "$T/senior"
+      rounds=$((rounds + 1)); echo "$tip $rounds" > "$T/senior"; rm -f "$T/senior-ok"
       # The last notes go to the agent too; you are called once, when it is done (watch_check).
       { printf 'Senior review of the whole branch (round %s/%s, fresh checkout, no shared history).\n' "$rounds" "$SENIOR_ROUNDS"
         printf 'Fix what is real and commit; your review gate runs again.\n'
@@ -165,7 +171,7 @@ cmd_senior() {
         printf 'Notes:\n\n'; cat "$T/senior.md"
       } | "$R/bin/cobi" say "$1" \
         || { notify "$P/$1" senior_undelivered "$(win_of "$1")"; die "could not send the notes to the agent (see $T/senior.md)"; } ;;
-    *) echo "$tip $rounds" > "$T/senior"; notify "$P/$1" senior_error "$(win_of "$1")"; die "no SENIOR VERDICT line (see $T/senior.md)" ;;
+    *) echo "$tip $rounds" > "$T/senior"; rm -f "$T/senior-ok"; notify "$P/$1" senior_error "$(win_of "$1")"; die "no SENIOR VERDICT line (see $T/senior.md)" ;;
   esac
   echo "senior: ${verdict} (report: $T/senior.md)"
 }

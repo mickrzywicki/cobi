@@ -5,8 +5,11 @@
 # Lines of text that may hold the agent's file names, without control or invisible characters.
 strip_cntrl() { jq -Rr 'gsub("\\p{C}"; "")'; }
 
-# fsck rejects crafted objects (.git/.. tree entries, bad .gitmodules) from the agent repo.
-fetch_agent() { git -C "$TOP" -c transfer.fsckObjects=true fetch -q --no-tags "$D" "+refs/heads/$BRANCH:$REF/agent"; }
+# fsck rejects crafted objects (.git/.. tree entries, bad .gitmodules) from the agent repo. A time limit (FETCH_MAX,
+# seconds; the watch checks use a short one): a huge repo of the agent's must not hold them up. $1: the ref to write,
+# $REF/agent unless the watch checks ask: they must not move the ref that senior, tester and apply read. Never
+# FETCH_HEAD: a background fetch must not change what your own `git merge FETCH_HEAD` would take.
+fetch_agent() { timeout "${FETCH_MAX:-300}" git -C "$TOP" -c transfer.fsckObjects=true fetch -q --no-tags --no-write-fetch-head "$D" "+refs/heads/$BRANCH:${1:-$REF/agent}"; }
 
 # Prints a warning block for risky paths, new symlinks and executable bits between two commits.
 risky() {
@@ -170,8 +173,24 @@ propose_msg() {
   printf 'proposed commit message (git commit opens it for editing):\n\n%s\n\n' "    ${msg//$'\n'/$'\n'    }"
 }
 
-# apply <id>: stage the agent's new work on your branch, after a dry run. With conflicts it changes nothing and offers
-# --agent (the agent merges your branch and resolves them) and --here (the markers go into your files, then --resolved).
+# An apply ends the merge-only mark (merge_only). The reviewer's Ship it is holding is for work you just took: the senior
+# has nothing left to review there, so that Ship counts as tried (senior-unreviewed), as for a verdict cmd_senior gave up on.
+# shellcheck disable=SC2034  # read_verdict also sets ship
+end_merge_only() {
+  local sha='' ship=''   # read_verdict sets both
+  if merge_only && read_verdict; then echo "$sha" > "$T/senior-unreviewed"; fi
+  rm -f -- "$T/merge-only"
+}
+
+# Hands the agent your current branch ($2) to merge into its work. $3: the command to run again when it cannot start.
+apply_to_agent() {
+  hand_to_agent "branch '$2'" HEAD cobi-branch.bundle "$3" "Merge the user's branch into your work: the host put it into /workspace/cobi-branch.bundle; the user then applies your work again. Run: git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"
+  echo "when it is done: cobi apply $1"
+}
+
+# apply <id>: stage the agent's new work on your branch, after a dry run. With conflicts it changes nothing in your
+# files and does what --agent does (the agent merges your branch and resolves them); --here puts the markers into your
+# files instead (then --resolved).
 cmd_apply() {
   [[ $# -ge 1 && $# -le 2 ]] && [[ -z ${2:-} || $2 == --resolved || $2 == --here || $2 == --agent ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
@@ -190,6 +209,7 @@ remove them, git add, then cobi apply $1 --resolved again"
     propose_msg "$tip"
     git -C "$TOP" update-ref "$REF/applied" "$tip"
     git -C "$TOP" update-ref -d "$REF/pending"
+    end_merge_only
     echo "marked as applied. Review: git diff --cached   then commit and push yourself."
     return 0
   fi
@@ -207,20 +227,17 @@ remove them, git add, then cobi apply $1 --resolved again"
   git rebase --onto $(git -C "$TOP" merge-base "$shared" "refs/remotes/origin/$MAIN" | cut -c1-12) ${shared:0:12}
   git update-ref $REF/applied $(git -C "$TOP" merge-base "$tip" "refs/remotes/origin/$MAIN" | cut -c1-12)"
   fi
-  if [[ $mode == --agent ]]; then
-    hand_to_agent "branch '$cur'" HEAD cobi-branch.bundle "cobi apply $1 --agent" "Merge the user's branch into your work: the host put it into /workspace/cobi-branch.bundle; the user then applies your work again. Run: git fetch /workspace/cobi-branch.bundle +HEAD:refs/remotes/host/branch && git merge host/branch"
-    echo "when it is done: cobi apply $1"
-    return 0
-  fi
+  if [[ $mode == --agent ]]; then apply_to_agent "$1" "$cur" "cobi apply $1 --agent"; return 0; fi
   base=$(apply_base "$tip")
   if git -C "$TOP" diff --quiet "$base" "$tip"; then echo "nothing new from $P/$1"; return 0; fi
   risky "$base" "$tip"
   if [[ $mode != --here ]] && files=$(apply_conflicts "$base" "$tip"); then
-    die "applying $P/$1 to '$cur' would conflict in:
+    echo "applying $P/$1 to '$cur' would conflict in:
   ${files//$'\n'/$'\n  '}
-nothing was changed. Choose:
-  cobi apply $1 --agent   the agent merges your branch into its work and resolves the conflicts; then cobi apply $1 applies cleanly
-  cobi apply $1 --here    the conflict markers go into your files; fix them, git add, then cobi apply $1 --resolved"
+nothing of yours was changed. The agent merges your branch and resolves the conflicts. When it is done,
+cobi apply $1 applies cleanly. To do it yourself instead: cobi apply $1 --here, fix, git add, then cobi apply $1 --resolved"
+    apply_to_agent "$1" "$cur" "cobi apply $1"
+    return 0
   fi
   # --3way merges around your own edits since the last apply; the agent's blobs are here thanks to fetch_agent.
   if ! git -C "$TOP" diff --binary "$base" "$tip" | git -C "$TOP" apply --3way 2>"$T/apply.err"; then
@@ -235,6 +252,7 @@ nothing was changed. Choose:
   propose_msg "$tip"
   git -C "$TOP" update-ref "$REF/applied" "$tip"
   rm -f -- "$T/docs-merge"
+  end_merge_only
   git -C "$TOP" update-ref -d "$REF/pending" 2>/dev/null || true
   echo "staged on '$cur'. Review: git diff --cached   then commit and push yourself."
 }

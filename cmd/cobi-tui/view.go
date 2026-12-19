@@ -279,9 +279,71 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 		parts = append(parts, style.Render(testMark(t)))
 	}
 	add(indent, strings.Join(parts, faint.Render(" · ")))
+	if mark := conflictMark(t); mark != "" {
+		add(indent, red.Render(mark))
+	}
 	add(indent, faint.Render(clean(t.Branch, 500)))
 	add(indent, faint.Render("reviewer: ")+muted.Render(reviewer(t.Verdict))+
 		faint.Render(" · "+counter(t, counterLong)))
+	return lines
+}
+
+// conflictEntry is one who the task would conflict with: "main", or another task's id, and the files.
+type conflictEntry struct {
+	who   string
+	files []string
+}
+
+// conflictEntries lists main (when it has files) and then every task with files, ids cleaned.
+func conflictEntries(c *clash) []conflictEntry {
+	if c == nil {
+		return nil
+	}
+	var all []conflictEntry
+	if len(c.Main) > 0 {
+		all = append(all, conflictEntry{"main", c.Main})
+	}
+	for _, o := range c.Tasks {
+		if len(o.Files) > 0 {
+			all = append(all, conflictEntry{clean(o.ID, 40), o.Files})
+		}
+	}
+	return all
+}
+
+// conflictMark is the short form of the early warning for the list: "⚠ main 3 · x-task 1", the first three, then "+N".
+// Empty when nothing was computed yet or nothing conflicts.
+func conflictMark(t task) string {
+	all := conflictEntries(t.Conflicts)
+	if len(all) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, e := range all {
+		parts = append(parts, fmt.Sprintf("%s %d", e.who, len(e.files)))
+	}
+	if len(parts) > 3 {
+		parts = append(parts[:3], fmt.Sprintf("+%d", len(parts)-3))
+	}
+	return "⚠ " + strings.Join(parts, " · ")
+}
+
+// conflictLines are the file names behind the mark, for the panel: a line for main and one for each task. More than
+// three: the first two, and a line saying how many are left.
+func conflictLines(t task) []string {
+	all := conflictEntries(t.Conflicts)
+	var lines []string
+	for i, e := range all {
+		if i == 2 && len(all) > 3 {
+			lines = append(lines, faint.Render(fmt.Sprintf("⚠ and %d more conflict", len(all)-2)))
+			break
+		}
+		names := make([]string, len(e.files))
+		for k, f := range e.files {
+			names[k] = clean(f, 120)
+		}
+		lines = append(lines, red.Render("⚠ ")+faint.Render("conflicts with "+e.who+": ")+muted.Render(strings.Join(names, ", ")))
+	}
 	return lines
 }
 
@@ -421,6 +483,11 @@ func (m *model) live(t task, inner, rows int) []string {
 		}
 		if s := testText(t); s != "" && rows >= 8 {
 			info = append(info, s)
+		}
+		for _, l := range conflictLines(t) {
+			if rows-len(info) > 4 { // the screen keeps at least four rows
+				info = append(info, l)
+			}
 		}
 	}
 	if bar := m.resourceBar(t.key(), inner); bar != "" && rows-len(info) >= 2 {

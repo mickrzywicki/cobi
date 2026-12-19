@@ -12,7 +12,13 @@ project() {
   [[ $(dirname "$TOP") == "$PROJECTS" ]] || die "project must live directly in $PROJECTS"
   P=$(basename "$TOP")
   [[ $P =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "unsupported project dir name '$P'"
-  MAIN=$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) && MAIN=${MAIN#origin/} || MAIN=main
+  MAIN=$(main_of)
+}
+
+# The name of the main branch of the project at $TOP: origin's HEAD, else main.
+main_of() {
+  local m
+  m=$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) && echo "${m#origin/}" || echo main
 }
 
 # Sets T (task dir, host only), D (clone = container /workspace), NAME (container), REF, BRANCH.

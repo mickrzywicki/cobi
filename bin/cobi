@@ -15,12 +15,14 @@ TEST_ROUNDS=2   # automatic tester messages to the agent per request of yours; a
 TEST_AUTO_MAX=6   # automatic test runs per task in all: the agent can fake "a new request" (.task/asked)
 TEST_MAX=${COBI_TEST_MAX:-600}   # seconds: coi ends a test run after this (limits.runtime max_duration)
 TEST_BACKSTOP=${COBI_TEST_BACKSTOP:-$((TEST_MAX + 60))}   # seconds: the host ends it, if coi did not
+START_WAIT=${COBI_START_WAIT:-90}   # seconds a hand-over waits for the agent it started (cobi start --resume)
+START_SETTLE=${COBI_START_SETTLE:-5}   # then Claude needs a moment to take what is typed into it
 # Files that run on your machine or change how git/tools behave: always flagged in diff/apply.
 RISKY='(^|/)(\.github/|\.gitlab-ci|\.claude/|\.vscode/|\.husky/|\.devcontainer/|Makefile$|justfile$|package\.json$|\.npmrc$|\.envrc$|\.pre-commit-config\.yaml$|\.gitattributes$|\.gitmodules$|Dockerfile|docker-compose|compose\.ya?ml$|conftest\.py$|setup\.py$|pyproject\.toml$|Gemfile$|Rakefile$|build\.rs$|\.cargo/|\.codex/|\.coi(/|$))|\.sh$'
 
 # Host code; box/ is what goes into the containers.
 # shellcheck source=/dev/null  # check the modules themselves: shellcheck bin/cobi lib/*.sh
-for m in core session review senior tester watch tmux audit api image doctor; do . "$R/lib/$m.sh"; done
+for m in core session review senior tester conflicts watch tmux audit api image doctor; do . "$R/lib/$m.sh"; done
 
 usage() {
   cat <<'EOF'
@@ -34,10 +36,10 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi try <id> [command]  put the agent's code in your checkout to test it, without accepting it; runs the command
                            there and offers to send a failure to the agent
   cobi apply <id>          stage agent's new changes on your current branch (never commits/pushes)
-                           with conflicts it changes nothing and lists the files, and you choose:
-  cobi apply <id> --agent  hand your current branch to the agent: it merges it and resolves the conflicts,
-                           then cobi apply <id> applies cleanly
-  cobi apply <id> --here   put the conflict markers into your files; fix them, git add, then --resolved
+                           with conflicts it changes nothing of yours, lists the files and does what --agent does:
+  cobi apply <id> --agent  hand your current branch to the agent (started first when it is not running): it merges
+                           it and resolves the conflicts, then cobi apply <id> applies cleanly
+  cobi apply <id> --here   instead, put the conflict markers into your files; fix them, git add, then --resolved
   cobi apply <id> --resolved   after fixing an --here apply: mark that work as applied (refuses leftover markers)
   cobi rm <id> [--force]   stop the container, delete the clone (refuses if work not applied)
   cobi kill <id>           kill the container at once (the clone stays; cobi start <id> brings the agent back)
@@ -45,6 +47,7 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
                            cobi-tui does); cobi unfreeze <id> resumes them
   cobi top <id>            the processes in the task's container, busiest first
   cobi sync <id>           hand the agent the newest origin/main as a git bundle in its clone, and tell it to merge it
+                           (it is started first when it is not running)
   cobi senior <id>         senior review now (Opus, fresh container + clone); notes go to the agent.
                            cobi watch runs it by itself once the reviewer says Ship and the tests pass
   cobi test <id>           run the project's tests on the agent's committed work, in a fresh container (at most 10 min);
@@ -57,7 +60,8 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi peek <id> [--senior]   the agent's current screen (--senior: the last senior review's log) as plain text,
                            for frontends
 anywhere:
-  cobi ls [--json]         all tasks: state, heartbeat, container (--json: for frontends)
+  cobi ls [--json]         all tasks: state, heartbeat, container, and the files that would conflict with main and
+                           with other tasks (CONFLICTS, kept up to date by cobi watch; --json: for frontends)
   cobi watch               plain task table + desktop notifications (the fallback when cobi-tui cannot be built)
   cobi tmux                outside tmux: open the agents tmux (cobi-tui, built if needed, or else watch + audit; plus a
                            window per running task)

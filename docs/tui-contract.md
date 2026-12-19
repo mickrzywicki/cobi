@@ -19,7 +19,8 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
  "tasks":[{"project":str, "id":str, "branch":str, "state":str, "beat_min":int|null,
            "container":str, "container_status":str, "window":int|null,
            "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool,
-           "frozen_by_user":bool, "docs_merge":bool, "test":str, "test_sha":str|null, "tester_runs":int}],
+           "frozen_by_user":bool, "docs_merge":bool, "test":str, "test_sha":str|null, "tester_runs":int,
+           "conflicts":{"main":[str], "tasks":[{"id":str, "files":[str]}]}|null}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
 
@@ -34,6 +35,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 | `test` | the tester's result for the task (`cobi test`): `pass`, `fail`, `timeout`, `running` while its tests run, or `none` (no result yet, or the project has no test command). Anything else shows nothing. A cobi without it counts as `none` |
 | `test_sha` | the commit `test` is about (40 hex digits), `null` for `none`. The result can be for an older commit than the agent's tip |
 | `docs_merge` | true from a hand-over (`cobi sync`, `cobi apply --agent`) where only `*.md` files conflict until the next hand-over or apply: the agent merges without tests, reviewer and senior. A cobi without it counts as false |
+| `conflicts` | the early warning of `cobi watch`: the files of the task that would conflict with `origin/main` (`main`) and with each other task of its project (`tasks`, only those with files). `null` until `watch` has computed it, and for a cobi without it. Computed by the watch checks, never by `ls --json` itself: it reads a host file. The names are the agent's: no control characters, at most 120 characters, 30 files in a list, 10 tasks; the TUI cleans them again. `main` is as new as your last `git fetch`: cobi does not fetch `origin`. A `merge-tree` that fails or runs into its time limit counts as no conflicts until one of the two commits changes, so an empty list is not proof on a very large repo |
 | `window` | index of the task's window in the `agents` session of `tmux -L cobi`, `null` if it has none |
 | `limits.h`, `limits.d` | percent used (0 to 100) of the 5 hour and the 7 day limit |
 | `limits.hr` | when the 5 hour window resets |

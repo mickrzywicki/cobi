@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2015  # "A && B || die" is meant: die when A or B fails
+# shellcheck disable=SC2119,SC2120  # fetch_agent takes an optional ref: the watch checks (conflicts.sh) pass one, the rest do not
 # Getting the agent's work to you: diff, try, apply.
 
 # Lines of text that may hold the agent's file names, without control or invisible characters.

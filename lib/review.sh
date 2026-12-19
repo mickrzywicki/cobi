@@ -189,11 +189,30 @@ apply_to_agent() {
   echo "when it is done: cobi apply $1"
 }
 
+# The tester's word on commit $1, before it lands on your branch: red (fail, timeout) or cut twice (no result) refuses unless $2 is set, also while
+# a new run is going; no result for this very commit is only a warning. Nothing to say without a test command.
+apply_tested() {   # sha, force, id, command to repeat
+  local r='' s=''
+  [[ ! -f $T/test-result ]] || read -r r s _ < "$T/test-result" || true
+  if [[ $s != "$1" ]]; then
+    ! tester_command || echo "warning: no test result for ${1:0:9}, the commit you are taking (cobi test $3 runs the tests)" >&2
+    return 0
+  fi
+  case $r in fail|timeout) ;; cut) r='the run was cut before they ended, twice' ;; *) return 0 ;; esac
+  if [[ -n $2 ]]; then echo "warning: the tests did not pass on ${1:0:9} ($r), applied because of --force" >&2; return 0; fi
+  tester_tail >&2
+  die "the project's tests did not pass on ${1:0:9} ($r; the end of the output is above, all of it in $T/test.log). Nothing was changed.
+Run them again: cobi test $3   Send the agent a message: cobi say $3   Take the work anyway: $4 --force"
+}
+
 # apply <id>: stage the agent's new work on your branch, after a dry run. With conflicts it changes nothing in your
 # files and does what --agent does (the agent merges your branch and resolves them); --here puts the markers into your
-# files instead (then --resolved).
+# files instead (then --resolved). --force (alone or after --here): also when the tests are red (apply_tested).
 cmd_apply() {
+  local force=''
+  if [[ ${!#} == --force ]]; then force=1; set -- "${@:1:$#-1}"; fi
   [[ $# -ge 1 && $# -le 2 ]] && [[ -z ${2:-} || $2 == --resolved || $2 == --here || $2 == --agent ]] || usage 1
+  [[ -z $force || -z ${2:-} || $2 == --here ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
   local mode=${2:-} cur tip shared base bad files
   if [[ $mode == --resolved ]]; then
@@ -240,6 +259,7 @@ cobi apply $1 applies cleanly. To do it yourself instead: cobi apply $1 --here, 
     apply_to_agent "$1" "$cur" "cobi apply $1"
     return 0
   fi
+  apply_tested "$tip" "$force" "$1" "cobi apply $1${mode:+ $mode}"
   # --3way merges around your own edits since the last apply; the agent's blobs are here thanks to fetch_agent.
   if ! git -C "$TOP" diff --binary "$base" "$tip" | git -C "$TOP" apply --3way 2>"$T/apply.err"; then
     sed -n 's/^error: /git: /p' "$T/apply.err" | strip_cntrl >&2; rm -f -- "$T/apply.err"

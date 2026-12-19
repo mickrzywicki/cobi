@@ -9,7 +9,7 @@ terminal UI in Go. README.md is for users; this file is the map for working on t
 - `lib/core.sh`: shared helpers: task paths and names (`task_of`, `$T` state dir, `$D` clone, `$REF` refs), container,
   `coi_env` (per-project coi config), agent-written status, colors.
 - `lib/session.sh`: new, start, attach, say, rm (incl. the `.coi/` guard). `lib/review.sh`: diff, try, apply.
-- `lib/senior.sh`: senior review (host-started headless Claude on a fresh clone) and `senior_due` for watch.
+- `lib/senior.sh`: senior review (host-started headless Claude on a fresh clone) and `senior_due` for watch; after the last notes a narrower check run (`box/senior-check.md`).
 - `lib/tester.sh`: `cobi test`: the project's tests on a fresh clone of the agent's work (like the senior), the test command (set or guessed from origin/main), `tester_due` for watch, the red message to the agent.
 - `lib/conflicts.sh`: early warning of conflicts (task vs origin/main and vs the other tasks), computed by the watch checks.
 - `lib/watch.sh`: ls, watch, notifications. `lib/api.sh`: `ls --json`, `peek`, `events` for frontends.
@@ -23,9 +23,10 @@ terminal UI in Go. README.md is for users; this file is the map for working on t
 
 ## Checks
 
-- `./test.sh`: bash self-check, no coi/Incus needed. New logic gets a case there (see its `check` helper).
-- `go test ./... && go vet ./...` from the repo root (go.mod at root, Go 1.27.5).
-- `shellcheck bin/cobi lib/*.sh box/* coi/build.sh` (skip non-shell files in box/).
+- `./test.sh`: everything CI runs (shellcheck, gofmt, go vet, go test and the bash self-check), no coi/Incus needed. It
+  must end with `PASS` on the final commit; do not report a check you did not run. New logic gets a case there (see its
+  `check` helper), a new check goes into this file, never only into CI.
+- While you work: `go test ./...` from the repo root (go.mod at root, Go 1.27.5).
 - Keep timeouts short in tests and scripts.
 
 ## Rules

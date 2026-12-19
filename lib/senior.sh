@@ -9,7 +9,7 @@ merge_only() { [[ -f $T/merge-only && ! $D/.task/asked -nt $T/merge-only ]]; }
 
 # Cheap check for watch (no git): the reviewer said Ship on a commit the senior has not reviewed yet, the tester
 # passed it (or has nothing to run: tester_passed), no senior run or test run is going on, and the senior has not
-# sent notes back SENIOR_ROUNDS times since your last message.
+# sent notes back SENIOR_ROUNDS times since your last message and then checked the answer to the last ones (one more run).
 senior_due() {
   local sha='' ship='' last='' rounds=0
   ! senior_running && ! tester_running && ! merge_only && read_verdict || return 1
@@ -17,7 +17,7 @@ senior_due() {
   senior_count
   # senior-unreviewed: cmd_senior could not review this Ship: it is for an older commit than the agent's tip (--auto
   # found that), or the commit changes .coi/.
-  [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds < SENIOR_ROUNDS )) \
+  [[ $ship == true && $sha != "$last" && $sha != "$(cat "$T/senior-unreviewed" 2>/dev/null)" ]] && (( rounds <= SENIOR_ROUNDS )) \
     && tester_passed "$sha"
 }
 
@@ -28,6 +28,15 @@ senior_running() { lock_running senior; }
 read_verdict() {
   read -r sha ship < <(agent_read "$D/.task/verdict.json" | jq -r '"\(.sha) \(.ship)"' 2>/dev/null) || return 1
   [[ $sha =~ ^[0-9a-f]{40}$ ]]
+}
+
+# Sets the caller's sverdict (lgtm, changes or empty) and ssha: what the senior last said, and on which commit.
+senior_read() {
+  local v=''
+  sverdict='' ssha=''
+  [[ ! -f $T/senior-verdict ]] || read -r v ssha < "$T/senior-verdict" || true
+  case $v in LGTM|CHANGES) sverdict=${v,,} ;; esac
+  [[ -n $sverdict && $ssha =~ ^[0-9a-f]{40}$ ]] || sverdict='' ssha=''
 }
 
 # The number in $1 (reviewer and senior run totals), 0 when there is none. .task/ is the agent's: never follow a
@@ -72,7 +81,7 @@ review_clone() {
   own=$(coi_base) && coi_files_ok "$1" "$own"
 }
 
-# The senior's prompt for commit $1. When the tester passed exactly that commit, the senior is told not to run the tests
+# The senior's prompt for commit $1; with $2 (the commit of its last notes) the check of the answers to them. When the tester passed exactly that commit, the senior is told not to run the tests
 # again. Cut and joined with ${%%}/${#}, not replaced: the command may hold & or \ and bash replaces those.
 senior_prompt() {
   local text t cmd='' r='' s='' tpl
@@ -83,8 +92,10 @@ senior_prompt() {
     text="The host already ran \`$cmd\` on this exact commit from a clean checkout and it passed: do NOT run the tests again, judge the code."
   fi
   tpl=$(sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" "$R/box/senior-prompt.md")
+  [[ -z ${2:-} ]] || tpl=$(sed -e "s#@BRANCH@#$BRANCH#g" -e "s#@MAIN@#$MAIN#g" -e "s#@LAST@#$2#g" "$R/box/senior-check.md")
   t=${tpl%%@TESTS@*}
   printf '%s%s%s\n' "$t" "$text" "${tpl#*@TESTS@}"
+  [[ -z ${2:-} ]] || { echo; head -c 65536 "$T/senior.md"; }
 }
 
 # EXIT trap of cmd_senior: an automatic run that stopped before the review started (fetch, clone, merge-base) tells you.
@@ -98,7 +109,7 @@ senior_exit() {
 cmd_senior() {
   [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/senior-clone tip base last='' rounds=0 verdict win sha='' ship=''
+  local auto=${2:-} S=$T/senior-clone tip base last='' rounds=0 verdict win sha='' ship='' check=''
   [[ -z $auto ]] || senior_due || return 0
   lock_take senior || die "a senior review of $P/$1 is already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths. SENIOR_OWN: set once coi may run on $S.
@@ -136,8 +147,12 @@ cmd_senior() {
     die "no senior review: .coi in $BRANCH (${tip:0:9}) is not the project's own, and coi would read it as config (cobi diff $1)"
   fi
   SENIOR_OWN=1 SENIOR_DONE=1   # from here on a failure says so itself (senior_error)
-  senior_prompt "$tip" > "$T/senior-prompt.md"
-  echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."
+  senior_count
+  # After the last round of notes the senior only checks the answer to them.
+  [[ -z $auto || ! -s $T/senior.md ]] || (( rounds < SENIOR_ROUNDS )) || check=$last
+  senior_prompt "$tip" "$check" > "$T/senior-prompt.md"
+  if [[ -n $check ]]; then echo "senior check of $P/$1: $BRANCH ${tip:0:9}, the answers to its notes on ${check:0:9} ..."
+  else echo "senior review of $P/$1: $BRANCH ${tip:0:9}, whole branch since $MAIN ${base:0:9} ..."; fi
   if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$COI_SENIOR_CONFIG; fi
   : > "$T/senior.jsonl"
   # Live view next to the agent. Ends with this process, then closes after 30 s, a click or a key.
@@ -160,14 +175,19 @@ cmd_senior() {
   verdict=$(grep -Eo '^`*SENIOR VERDICT: (LGTM|CHANGES)' "$T/senior.md" | tail -n1 | grep -Eo 'LGTM|CHANGES' || true)
   # An automatic run's mark only stops a run that died before its review; a manual run leaves what is there.
   [[ -z $auto || -z $verdict ]] || rm -f "$T/senior-unreviewed"
+  if [[ -n $verdict ]]; then echo "$verdict $tip" > "$T/senior-verdict"; else rm -f "$T/senior-verdict"; fi
   case $verdict in
     LGTM) echo "$tip 0" > "$T/senior"; echo "$tip" > "$T/senior-ok"; touch -r "$T/senior.lock/pid" "$T/senior-ok"; notify "$P/$1" senior_ok "$(win_of "$1")" ;;
     CHANGES)
       rounds=$((rounds + 1)); echo "$tip $rounds" > "$T/senior"; rm -f "$T/senior-ok"
-      # The last notes go to the agent too; you are called once, when it is done (watch_check).
+      # Still notes after the check of the last round: no more rounds between the two, you decide.
+      if (( rounds > SENIOR_ROUNDS )); then
+        notify "$P/$1" senior_open "$(win_of "$1")"
+        echo "senior: CHANGES after the last round, not sent to the agent (report: $T/senior.md)"; return 0
+      fi
       { printf 'Senior review of the whole branch (round %s/%s, fresh checkout, no shared history).\n' "$rounds" "$SENIOR_ROUNDS"
         printf 'Fix what is real and commit; your review gate runs again.\n'
-        (( rounds < SENIOR_ROUNDS )) || printf 'This was the last senior review. In your final message list every note below: fixed, or why not. If one needs the user to decide, ask there.\n'
+        (( rounds < SENIOR_ROUNDS )) || printf 'This was the last full senior review. After your commits the senior only checks that every note below is answered. It sees your commits, not your messages: when you leave a note as it is, give the reason in a code comment or a commit message. In your final message list every note: fixed, or why not. If one needs the user to decide, ask there.\n'
         printf 'Notes:\n\n'; cat "$T/senior.md"
       } | "$R/bin/cobi" say "$1" \
         || { notify "$P/$1" senior_undelivered "$(win_of "$1")"; die "could not send the notes to the agent (see $T/senior.md)"; } ;;

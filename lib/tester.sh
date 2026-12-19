@@ -2,7 +2,7 @@
 # shellcheck disable=SC2153,SC2034  # NAME and the other task globals come from task_of (core.sh); callers read tres, tsha
 # Tester: the project's tests on the agent's committed work, in a fresh container, after the reviewer's Ship and before
 # the senior review (senior_due waits for tester_passed).
-# State, in the task dir (host side, outside the clone): test-result "<pass|fail|timeout|no-command> <sha> <time>
+# State, in the task dir (host side, outside the clone): test-result "<pass|fail|timeout|no-command|cut> <sha> <time>
 # <exit>", test.log (the output: the agent's text), test-command, test.lock/ (pid, sha while it runs), test-rounds
 # (messages sent to the agent), test-runs (runs in all, for ls --json), test-auto (automatic runs), test-skipped (a
 # verdict it cannot test, or whose automatic run died without a result: the senior is not held back for it).
@@ -53,7 +53,7 @@ tester_due() {
 
 # True when the senior may review commit $1: the tests passed on it, or the project has no test command (the tester
 # wrote that down), or the tester cannot test it (a .coi it refuses, TEST_AUTO_MAX runs used, an automatic run that
-# died without a result: test-skipped, and you were told). Red and timeout hold the senior back: the agent fixes first.
+# died without a result: test-skipped, and you were told). Red and timeout hold the senior back: the agent fixes first. So does cut (twice no result): you look first.
 tester_passed() {
   local r='' s=''
   [[ ! -f $T/test-result ]] || read -r r s _ < "$T/test-result" || true
@@ -156,9 +156,16 @@ tester_after() {   # id, result, sha, exit
 }
 
 # EXIT trap of cmd_test: an automatic run that ended with no result (it stopped before the tests started) tells you.
+# Not for a run that watch repeats (no test-skipped: see cmd_test).
 tester_exit() {
-  [[ -z ${TEST_AUTO:-} || -n ${TEST_DONE:-} ]] || notify "$P/${T##*/}" test_error "$(win_of "${T##*/}")"
+  [[ -z ${TEST_AUTO:-} || -n ${TEST_DONE:-} || ! -e $T/test-skipped ]] || notify "$P/${T##*/}" test_error "$(win_of "${T##*/}")"
 }
+
+# What the container runs for TCMD. The last line of its output is proof that the command ended by itself: without it
+# (the computer went down, the container was killed, coi failed) an exit code says nothing about the tests.
+# setsid: a command that cleans up with `kill 0` must not take this script with it.
+TEST_ENDED='cobi: the test command ended, exit'
+tester_script() { printf '%s' "${TEST_PRELUDE}setsid -w bash -c ${TCMD@Q}; rc=\$?; echo; echo '$TEST_ENDED '\$rc; exit \$rc"; }
 
 # Tests of the agent's committed branch in one fresh coi container, on a fresh clone (as the senior review). The host
 # runs it, so the agent can neither skip nor steer it. --auto (from watch): only when tester_due.
@@ -211,15 +218,26 @@ cmd_test() {
   echo "command: $TCMD   ($TWHY)"
   if [[ -z ${COBI_NO_COI:-} ]]; then coi_env; export COI_CONFIG=$COI_TEST_CONFIG; fi
   # coi ends the run after TEST_MAX (exit 124); the host's timeout is the backstop. The log keeps the last 1 MB.
+  # An automatic run that gets cut is repeated once: the mark that stops a repeat goes, until this commit was cut before.
+  if [[ -n $auto && $(cat "$T/test-cut" 2>/dev/null) != "$tip" ]]; then echo "$tip" > "$T/test-cut"; rm -f "$T/test-skipped"; fi
   started=$SECONDS
   set +o pipefail
-  timeout "$TEST_BACKSTOP" coi run -w "$S" -- bash -c "$TEST_PRELUDE$TCMD" </dev/null 2>&1 | tail -c 1048576 > "$T/test.log"
+  timeout "$TEST_BACKSTOP" coi run -w "$S" -- bash -c "$(tester_script)" </dev/null 2>&1 | tail -c 1048576 > "$T/test.log"
   rc=${PIPESTATUS[0]}
   set -o pipefail
   res=fail
   (( rc != 0 )) || res=pass
   # 124 is also what a project's own `timeout` returns: a timeout only when the run took the whole limit.
   (( rc != 124 || SECONDS - started < (TEST_MAX < TEST_BACKSTOP ? TEST_MAX : TEST_BACKSTOP) )) || res=timeout
+  if [[ $res != timeout ]] && ! tail -n 30 "$T/test.log" | grep -aq "^$TEST_ENDED [0-9]"; then
+    echo "no result: the run was cut before the test command ended (exit $rc). This says nothing about the tests."
+    echo "the end of the output (log: $T/test.log):"; echo
+    tester_tail
+    # Cut before on this commit: not repeated (tester_exit tells you), and it holds the senior and apply like red does,
+    # or tests that kill their own run would get past both.
+    [[ -z $auto || ! -e $T/test-skipped ]] || tester_record cut "$tip" "$rc"
+    [[ -n $auto ]]; return
+  fi
   tester_record "$res" "$tip" "$rc"; TEST_DONE=1
   echo "result: $res (exit $rc), on ${tip:0:9}"
   echo "the end of the output (log: $T/test.log):"; echo

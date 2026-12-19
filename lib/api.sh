@@ -6,13 +6,14 @@
 # One task of ls --json.
 json_task() {
   # shellcheck disable=SC2034  # senior_count also sets last
-  local win beat=null sha='' ship='' last='' rounds=0 verdict=null status=$CS running=false by_user=false tres tsha docs=false conflicts
+  local win beat=null sha='' ship='' last='' rounds=0 verdict=null status=$CS running=false by_user=false tres tsha docs=false conflicts sverdict ssha
   win=$(win_of "$1"); [[ $win =~ ^[0-9]+$ ]] || win=null
   [[ $BEAT == - ]] || beat=${BEAT%m}
   [[ $status != - ]] || status=''
   read_verdict && verdict=$(jq -nc --arg sha "$sha" --arg ship "$ship" '{ship: ($ship == "true"), sha: $sha}')
   senior_count
   tester_read
+  senior_read
   ! senior_running || running=true
   [[ $CS != FROZEN || ! -f $T/frozen-by-user ]] || by_user=true
   [[ ! -f $T/docs-merge ]] || docs=true
@@ -21,12 +22,13 @@ json_task() {
     --argjson beat "$beat" --arg container "$NAME" --arg status "$status" --argjson win "$win" \
     --argjson verdict "$verdict" --argjson rounds "$((10#$rounds))" \
     --argjson reviews "$(read_count "$D/.task/reviews")" --argjson runs "$(read_count "$T/senior-runs")" --argjson truns "$(read_count "$T/test-runs")" --argjson running "$running" --argjson by_user "$by_user" --argjson docs "$docs" \
-    --arg test "$tres" --arg test_sha "$tsha" --argjson conflicts "$conflicts" \
+    --arg test "$tres" --arg test_sha "$tsha" --argjson conflicts "$conflicts" --arg sverdict "$sverdict" --arg ssha "$ssha" \
     '{project: $project, id: $id, branch: $branch, state: $state, beat_min: $beat, container: $container,
       container_status: $status, window: $win, verdict: $verdict, senior_rounds: $rounds,
       reviews: $reviews, senior_runs: $runs, tester_runs: $truns, senior_running: $running, frozen_by_user: $by_user,
       docs_merge: $docs, test: $test, test_sha: (if $test_sha == "" then null else $test_sha end),
-      conflicts: $conflicts}'
+      conflicts: $conflicts, senior_verdict: (if $sverdict == "" then null else $sverdict end),
+      senior_sha: (if $ssha == "" then null else $ssha end)}'
 }
 
 # limits of ls --json: the freshest report, plain numbers only; null when there is none.
@@ -64,7 +66,7 @@ cmd_peek() {
   [[ $win != - ]] || die "no window for $P/$1 (cobi tmux opens one for a running agent)"
   # Top-left pane: the agent, also while the senior's pane is open next to it.
   tmux -L cobi capture-pane -p -t "agents:$win.{top-left}" |
-    jq -Rr 'gsub("\t"; " ") | gsub("\\p{C}"; "") | .[:300]' | tail -n 200
+    jq -Rr 'gsub("\t"; " ") | gsub("\\p{C}"; "") | .[:1000]' | tail -n 200
 }
 
 # Callback of each_task for top --json: "project id container" of a task whose container exists and is not stopped.

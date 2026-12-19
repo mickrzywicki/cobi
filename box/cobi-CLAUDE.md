@@ -14,6 +14,8 @@ machine and decides what goes in. Where this differs from the sandbox descriptio
   can't go on without it.
 - **Say it in your summary** when you change something that runs code on the user's machine: Makefile, package scripts,
   CI, git hooks, shell scripts, Dockerfiles, new dependencies.
+- **Report only checks you ran.** Name the commit each one ran on. After a later commit an old result is not a result:
+  run it again, or say that it is from before. Say so when your tool is another version than the one the project's CI uses.
 - **Say what you could not test here** (desktop, hardware, outside services) and give the command for the
   host as `cobi try <task> <command>` (the task is your branch name without `ai/`). Failures come back to you as a message.
 - Don't commit caches, build output, or the tool folders `.claude/`, `.codex/`, `.task/`, unless the project already

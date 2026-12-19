@@ -45,10 +45,12 @@ notify() {
     gone)        title="$key: the agent is gone"; body="The container restarted without Claude. In cobi-tui press s, or: cobi start $id"; where=; calm ;;
     stale)       title="$key: no activity for $STALE_MIN min"; body="Check whether the agent is stuck." ;;
     senior_ok)   title="✓ $key is ready"; body="The senior says LGTM."$'\n'"Next: cobi diff $id, then cobi try $id"; where=; calm ;;
-    ready)       title="✓ $key is ready"; body="The senior's last notes are fixed and the reviewer agreed."$'\n'"Next: cobi diff $id, then cobi try $id"; where=; calm ;;
+    ready)       title="✓ $key is ready"; body="The reviewer agreed with the answer to the senior's last notes. The senior did not check it: no automatic runs left."$'\n'"Next: cobi diff $id, then cobi try $id"; where=; calm ;;
     open)        title="⚠ $key needs your decision"; body="Some review notes are still open. The agent explains them in its last message: answer it there." ;;
     senior_undelivered) title="⚠ $key: the agent is not running, senior notes not sent"; where=
                  body="Send them: $cd cobi start $id --resume, then cobi say $id < $T/senior.md" ;;
+    senior_open) title="⚠ $key needs your decision: the senior still has notes"; where=
+                 body="They were not sent to the agent. Read $T/senior.md. Send them: $cd cobi say $id < $T/senior.md" ;;
     unreviewed)  title="⚠ $key: commits after the reviewer's Ship"; where=
                  body="The senior review waits for a review of them, and the agent is not running. Start it: $cd cobi start $id --resume, then ask it to run the reviewer." ;;
     senior_coi)  title="⚠ $key: no senior review, .coi changed"; where=
@@ -56,7 +58,7 @@ notify() {
     test_failed) title="⚠ $key: tests still fail"; where=
                  body="The agent was told the failures $TEST_ROUNDS times and the tests still do not pass. See: $cd cobi test $id, or $T/test.log" ;;
     test_error)  title="⚠ $key: the tests could not run"; where=
-                 body="Nothing came of the automatic run (it stopped before the tests started). See: $cd cobi test $id" ;;
+                 body="Nothing came of the automatic run (it stopped before the tests ended). See: $cd cobi test $id" ;;
     test_old)    title="$key: tests failed on an older commit"; where=; calm
                  body="The agent has moved on (a new commit or a message of yours): the failure was not sent to it. See $T/test.log" ;;
     test_undelivered) title="⚠ $key: the agent is not running, test failure not sent"; where=

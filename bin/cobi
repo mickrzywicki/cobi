@@ -9,7 +9,7 @@ STATE=${COBI_STATE:-$R/state}
 PROJECTS=$(readlink -f "${COBI_PROJECTS:-$HOME/workspace}")
 STALE_MIN=20
 AUDIT_WAIT=${COBI_AUDIT_WAIT:-10}   # seconds an alert waits for its process snapshot (lib/audit.jq)
-SENIOR_ROUNDS=2   # automatic senior reviews per request of yours; the agent also fixes the notes of the last one
+SENIOR_ROUNDS=2   # automatic senior reviews with notes per request of yours; then one more run that only checks the answer to the last notes
 SENIOR_AUTO_MAX=6   # automatic senior reviews per task in all: the agent can fake "a new request" (.task/asked)
 TEST_ROUNDS=2   # automatic tester messages to the agent per request of yours; after that you are told
 TEST_AUTO_MAX=6   # automatic test runs per task in all: the agent can fake "a new request" (.task/asked)
@@ -35,7 +35,8 @@ usage (run inside a project repo in $COBI_PROJECTS, default ~/workspace):
   cobi diff <id> [--color] show agent commits not applied yet, flag risky files (--color: also into a pipe)
   cobi try <id> [command]  put the agent's code in your checkout to test it, without accepting it; runs the command
                            there and offers to send a failure to the agent
-  cobi apply <id>          stage agent's new changes on your current branch (never commits/pushes)
+  cobi apply <id>          stage agent's new changes on your current branch (never commits/pushes);
+                           refused when the project's tests did not pass on them: --force takes them anyway
                            with conflicts it changes nothing of yours, lists the files and does what --agent does:
   cobi apply <id> --agent  hand your current branch to the agent (started first when it is not running): it merges
                            it and resolves the conflicts, then cobi apply <id> applies cleanly

@@ -127,6 +127,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi diff <id>` | commits you have not applied yet, risky files flagged; with [delta](https://github.com/dandavison/delta) installed, side by side with syntax colors (its options from `[delta]` in your gitconfig), else in `less -R`: in a terminal the agent's text never reaches it raw |
 | `cobi try <id> [command]` | your checkout on the agent's code while you test, then back to your branch; offers to send a failing command's output to the agent |
 | `cobi apply <id>` | stage the new changes on your branch, merged around your own edits. It tries first: with conflicts it changes nothing of yours, lists the files and does what `--agent` does, at once (see below); when the agent is done, run it again |
+| `cobi apply <id> [--here] --force` | take the work although the project's tests did not pass on it. Without `--force`, `apply` refuses after `fail` or `timeout` on that commit and shows the end of the log; a commit with no test result only gets a warning |
 | `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly. This is what plain `apply` does when it finds conflicts. When only `*.md` files conflict (here or in `sync`), the agent is told to merge without tests, reviewer and senior: its review gate checks that only Markdown was edited by hand in the merge, and the TUI shows `docs-only merge, no review`. With conflicts in code in work the senior had already passed, and you have asked nothing new since, the reviewer and the tests run as usual but the senior does not (`cobi senior <id>` still works): until you write to the agent or apply. A frozen container is not started by a hand-over: `cobi unfreeze <id>` first. In every case the agent keeps one commit message for the whole branch, which `apply` proposes |
 | `cobi apply <id> --here` | put the conflict markers into your files and resolve them yourself |
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
@@ -215,7 +216,8 @@ bin/cobi-tui          # uses `cobi` from PATH, or $COBI_BIN; no notifications th
 
 It shows your Claude limits, the tasks, coi's security events (a high or critical one opens a popup) and, for the
 selected task, one of three tabs: its live screen (with the reviewer's verdict), a timeline of its tool calls, or the log
-of its last senior review.
+of its last senior review. Lines wider than the panel are wrapped, not cut; when the screen is then taller than the panel,
+you see its end (`enter` goes to the whole window).
 
 Each task takes several lines in the list, wrapped to the pane, so nothing is cut: id, project, state (with the time since
 the last heartbeat, the activity of the last 15 minutes and the window), branch, and the reviewer's verdict with the
@@ -259,7 +261,9 @@ core; it scales up when the container uses more). In a narrow panel the right en
 | Reviewer | Opus 5.5, medium effort | same container, own context | `box/agents.json` |
 | Senior | Opus 5.5, high effort | fresh container, fresh clone | `box/senior-claude`, `box/senior-prompt.md` |
 
-1. When the agent finishes, a hook sends it to the reviewer. It fixes what the reviewer finds, at most 3 rounds.
+1. When the agent finishes, a hook sends it to the reviewer. It fixes what the reviewer finds, at most 3 rounds. The
+   reviewer treats what the agent tells it (tests are green, a problem is known) as unproven, runs linters and tests of
+   the changed part itself, and lists them under `Checks run:`. Only a plain `Verdict: Ship` counts, not "Ship after fixing 1".
 2. After the reviewer's "Ship", `cobi watch` runs the project's tests on that commit (the tester, below). Red: the agent
    gets the failure and fixes it, no senior looks at that commit, and when the reviewer says "Ship" again the tests run
    again. At most 2 such failure messages per message of yours; then only you are told.
@@ -268,7 +272,10 @@ core; it scales up when the container uses more). In a narrow panel the right en
    to the agent shows it live.
    If the agent committed after the reviewer's "Ship", cobi first asks it for a review of those commits.
 4. The senior's notes go to the agent, at most 2 senior reviews per message of yours and 6 per task in all (then only `cobi senior`). An automatic senior review that stops before it starts reviewing (fetch, clone, merge-base) is
-   not repeated for that commit: you get "the senior review could not start" and run `cobi senior <id>` by hand. Then you are called.
+   not repeated for that commit: you get "the senior review could not start" and run `cobi senior <id>` by hand.
+5. After the second review with notes the senior runs once more, only to check that each note is answered and that the
+   fixes broke nothing (`box/senior-check.md`). LGTM: you are called. Still notes: they are not sent to the agent, you get
+   "needs your decision". The TUI shows the senior's last word and its commit (`senior: LGTM @ a1b2c3d`, `senior: has notes @ ...`).
 
 ### The tester
 
@@ -289,6 +296,12 @@ a fresh clone of it, and runs the project's test command there in a fresh contai
   `tester_runs` counts the runs).
   The output is the agent's text: whenever it is shown or sent, control characters are removed and only the last 80 lines
   of at most 200 characters are kept.
+- **A run that was cut** (the computer went down, the container was killed, coi failed) is no result, neither red nor
+  green: cobi counts a run only when the test command itself ended. An automatic run is then repeated once for that commit;
+  cut again, you get "the tests could not run", and the
+  senior and `apply` wait for a result (`cobi test <id>`), or `apply` for your `--force`.
+- **The same tools as CI.** The containers are Ubuntu 26.04. When your CI runs on another system or pins other versions
+  (shellcheck, linters, compilers), green here can be red there: use the same versions in both.
 - **When, by itself.** From the checks of `cobi watch`, before the senior: the reviewer said "Ship" on a commit nobody
   tested and the agent is idle. Once per commit, not for a commit the senior has already reviewed, never next to a senior review of the task, never more than 6 times per
   task (after that the senior goes without it). The state `senior` in `cobi ls` and the TUI covers the tests too (`tests
@@ -372,9 +385,9 @@ coi may still warn that `the FORWARD chain drops incusbr0's traffic`: it does no
 
 ```bash
 git pull && cobi doctor
-./test.sh               # offline, needs no coi; COBI_FIXTURES=1 ./test.sh rewrites tests/contract/
-go test ./...           # cobi-tui, against a fake cobi
-shellcheck bin/cobi lib/*.sh box/activity-hook box/claude-auto box/claude-clean box/senior-claude box/review-gate box/status-hook box/statusline coi/build.sh
+./test.sh               # all that CI runs: shellcheck, gofmt, go vet, the self-check, go test; needs no coi, but shellcheck and Go
+                        # COBI_FIXTURES=1 ./test.sh rewrites tests/contract/
+go test ./...           # only cobi-tui, against a fake cobi
 ```
 
 Where things are: `bin/cobi` holds the settings and the command list. The commands live in `lib/` by topic (`session.sh`

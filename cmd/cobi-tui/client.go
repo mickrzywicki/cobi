@@ -48,6 +48,8 @@ type task struct {
 	SeniorRuns      int      `json:"senior_runs"` // senior reviews in all
 	TesterRuns      int      `json:"tester_runs"` // test runs in all
 	SeniorRunning   bool     `json:"senior_running"`
+	SeniorVerdict   string   `json:"senior_verdict"` // what the senior last said: lgtm or changes, "" for nothing yet
+	SeniorSHA       string   `json:"senior_sha"`     // the commit that is about
 	FrozenByUser    bool     `json:"frozen_by_user"` // cobi freeze did it, not coi's monitoring
 	Test            string   `json:"test"`           // the tester: pass, fail, timeout, running or none
 	TestSHA         string   `json:"test_sha"`       // the commit that result is about, "" for none

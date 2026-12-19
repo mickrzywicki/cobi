@@ -302,6 +302,27 @@ func TestSeniorLogWrapsAndKeepsItsEnd(t *testing.T) {
 	}
 }
 
+func TestLiveScreenWrapsAndCutsNothing(t *testing.T) {
+	m, _ := testModel(t)
+	rule := strings.Repeat("─", 300)
+	m.Update(peekMsg{key: m.selKey, screen: "START " + strings.Repeat("word ", 60) + "END\n" + rule + "\n❯\n" + rule + "\n  auto mode on\n\n\n"})
+	pane := m.panel(60, 40)
+	for _, l := range pane {
+		if got := lipgloss.Width(l); got != 60 {
+			t.Fatalf("a line of %d columns: %q", got, l)
+		}
+	}
+	got := paneText(pane)
+	row := strings.Repeat("─", 56)
+	if want := "START" + strings.Repeat("word", 60) + "END" + row + "❯" + row + "automodeon"; !strings.HasPrefix(got, want) {
+		t.Errorf("want %q at the start of %q", want, got)
+	}
+	// Too tall: the bottom stays.
+	if got := paneText(m.panel(60, 12)); strings.Contains(got, "START") || !strings.Contains(got, "automodeon") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestDocsMergeNote(t *testing.T) {
 	m, _ := testModel(t)
 	m.tasks[0].DocsMerge = true

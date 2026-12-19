@@ -285,6 +285,9 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 	add(indent, faint.Render(clean(t.Branch, 500)))
 	add(indent, faint.Render("reviewer: ")+muted.Render(reviewer(t.Verdict))+
 		faint.Render(" · "+counter(t, counterLong)))
+	if s := seniorText(t); s != "" {
+		add(indent, s)
+	}
 	return lines
 }
 
@@ -385,6 +388,21 @@ func testText(t task) string {
 	return s
 }
 
+// seniorText is what the senior last said, with the commit: "senior: LGTM @ a1b2c3d" or "senior: has notes @ ...".
+// The number of its runs alone reads like approvals.
+func seniorText(t task) string {
+	var s string
+	switch t.SeniorVerdict {
+	case "lgtm":
+		s = green.Render("LGTM")
+	case "changes":
+		s = red.Render("has notes")
+	default:
+		return ""
+	}
+	return faint.Render("senior: ") + s + faint.Render(" @ "+clean(t.SeniorSHA, 7))
+}
+
 // panel is the right pane: the selected task's screen, timeline or senior review.
 func (m *model) panel(w, h int) []string {
 	inner, rows := w-4, h-2
@@ -481,8 +499,14 @@ func (m *model) live(t task, inner, rows int) []string {
 			faint.Render("branch "+clean(t.Branch, 60)+" · reviewer: ") + muted.Render(reviewer(t.Verdict)),
 			faint.Render("now running: ") + now,
 		}
-		if s := testText(t); s != "" && rows >= 8 {
-			info = append(info, s)
+		var results []string
+		for _, s := range []string{testText(t), seniorText(t)} {
+			if s != "" {
+				results = append(results, s)
+			}
+		}
+		if len(results) > 0 && rows >= 8 {
+			info = append(info, strings.Join(results, faint.Render(" · ")))
 		}
 		for _, l := range conflictLines(t) {
 			if rows-len(info) > 4 { // the screen keeps at least four rows
@@ -502,11 +526,12 @@ func (m *model) live(t task, inner, rows int) []string {
 	case m.screenErr != "":
 		screen = []string{faint.Render(clean(m.screenErr, 300))}
 	default:
-		for _, s := range strings.Split(m.screen, "\n") {
-			screen = append(screen, strings.TrimRight(clean(s, 500), " "))
-		}
-		for len(screen) > 0 && screen[len(screen)-1] == "" {
-			screen = screen[:len(screen)-1]
+		for _, s := range strings.Split(strings.TrimRight(m.screen, " \n"), "\n") {
+			s = strings.TrimRight(clean(s, 1000), " ")
+			if strings.Trim(s, "─") == "" { // a rule as wide as the agent's window: one row is enough
+				s = strings.Repeat("─", min(lipgloss.Width(s), inner))
+			}
+			screen = append(screen, wrapTo(s, inner)...) // the agent's window is often wider than the panel
 		}
 	}
 	screen = screen[max(0, len(screen)-height):] // the bottom is where the agent is

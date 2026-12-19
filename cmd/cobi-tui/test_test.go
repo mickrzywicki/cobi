@@ -130,3 +130,25 @@ func TestTesterRunsInTheCounters(t *testing.T) {
 		t.Errorf("a cobi without the count: %+v %v", s.Tasks, err)
 	}
 }
+
+func TestSeniorVerdict(t *testing.T) {
+	m, _ := testModel(t)
+	tk := &m.tasks[0]
+	tk.SeniorSHA = "a1b2c3d4e5"
+	for verdict, want := range map[string]string{"lgtm": "senior: LGTM @ a1b2c3d", "changes": "senior: has notes @ a1b2c3d"} {
+		tk.SeniorVerdict = verdict
+		if got := text(m); strings.Count(got, want) != 2 { // the list and the panel
+			t.Errorf("%s: want %q twice:\n%s", verdict, want, got)
+		}
+	}
+	for _, verdict := range []string{"", "LGTM", "\x1b]0;pwned\x07"} {
+		if got := seniorText(task{SeniorVerdict: verdict, SeniorSHA: "abc"}); got != "" {
+			t.Errorf("%q shows as %q", verdict, got)
+		}
+	}
+	// A cobi without the field.
+	s, err := parseSnapshot([]byte(`{"v":1,"tasks":[{"project":"p","id":"a"},{"project":"p","id":"b","senior_verdict":null,"senior_sha":null}]}`))
+	if err != nil || seniorText(s.Tasks[0])+seniorText(s.Tasks[1]) != "" {
+		t.Errorf("%+v %v", s.Tasks, err)
+	}
+}

@@ -39,7 +39,10 @@ case ${1:-} in
     [ -n "$msg" ] || msg=$(printf %s "$in" | jq -r '.last_assistant_message // empty' 2>/dev/null)
     [ -n "$msg" ] || exit 0
     ship=false
-    case $msg in *"Verdict: Ship"*|*"Looks good. Ship"*) ship=true ;; esac
+    # The last verdict line decides. "Ship." may have a remark after it; "Ship after fixing 1" or "Ship, unless" is no Ship.
+    v=$(printf '%s\n' "$msg" | tr -d '*`' | grep 'Verdict:' | tail -n1 | sed 's/.*Verdict:[[:space:]]*//')
+    [ -n "$v" ] || case $msg in *"Looks good. Ship."*) v=Ship ;; esac
+    printf '%s\n' "$v" | grep -Eq '^Ship([.!]|[[:space:]]*$)' && ship=true
     [ -z "$(git status --porcelain -uno)" ] || ship=false   # the senior only sees committed work
     printf '{"sha":"%s","ship":%s}\n' "$(git rev-parse -q HEAD)" "$ship" > .task/verdict.json
     exit 0 ;;
@@ -63,5 +66,5 @@ if [ -e .task/gated ] || [ "$(cat .task/reviewed 2>/dev/null)" = "$key" ] \
 fi
 : > .task/gated
 cat <<'JSON'
-{"decision":"block","reason":"Review gate: before handing this work to the user, commit it, then run the `reviewer` subagent in the foreground and wait for its report. If it finds real problems, fix them, commit and run the reviewer again: at most 3 reviewer rounds, counted from this message. Rounds from earlier messages do not count: new commits always get at least one review, however small. If it still does not say Ship after 3 rounds, stop and tell the user what is left. Then write a proposed commit message for the whole branch to /workspace/.task/commit-msg (replace an older one): the user squashes your commits into one. Follow the style and language of the project's git log; first line up to 72 characters, then a blank line and what changed and why, without the review history. Then give your final summary (what the review found and what you changed) and show that message in it. After you finish, the project's tests run on a fresh checkout and, when they pass, a senior developer reviews the whole branch there; a test failure or the senior's notes may come back to you as a new message. If you are only asking the user a question, say so and stop."}
+{"decision":"block","reason":"Review gate: before handing this work to the user, commit it, then run the `reviewer` subagent in the foreground and wait for its report. Tell it only what the task is and which commits to review: no test results, nothing it should not run or not report; a deliberate decision belongs in a code comment or a commit message, where it reads it. Only a plain `Verdict: Ship.` counts as Ship. If it finds real problems, fix them, commit and run the reviewer again: at most 3 reviewer rounds, counted from this message. Rounds from earlier messages do not count: new commits always get at least one review, however small. If it still does not say Ship after 3 rounds, stop and tell the user what is left. Then write a proposed commit message for the whole branch to /workspace/.task/commit-msg (replace an older one): the user squashes your commits into one. Follow the style and language of the project's git log; first line up to 72 characters, then a blank line and what changed and why, without the review history. Then give your final summary (what the review found and what you changed; for each check you name, the commit it ran on) and show that message in it. After you finish, the project's tests run on a fresh checkout and, when they pass, a senior developer reviews the whole branch there; a test failure or the senior's notes may come back to you as a new message. If you are only asking the user a question, say so and stop."}
 JSON

@@ -2,7 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
-## Unreleased
+## 1.2.0 - 2026-12-19
+
+The project's tests run on a fresh clone between the reviewer and the senior, conflicts between tasks show up early, the TUI shows and freezes containers, and the review's verdicts can be trusted.
 
 - Fix: a test run that was cut (the computer went down, the container was killed, coi failed) was recorded as `fail`. A run counts only when the test command itself ended (the container's script prints a last line that says so); a cut automatic run is repeated once for that commit. Cut again, it holds the senior and `apply` back, and you are told.
 - The reviewer takes what the agent tells it as unproven claims, runs linters and the tests of the changed part itself and lists them (`Checks run:`); the gate tells the agent to send only the task and the commits. Before, agents told it "tests and shellcheck are green; do not rerun them", and it obeyed.

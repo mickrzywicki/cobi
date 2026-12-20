@@ -42,9 +42,9 @@ przebudowie `coi-default` uruchom `cobi build` sam: tego nic nie zauważy.
 **Dlaczego skrypt budowania działa jako root:** `coi build` uruchamia go jako root w jednorazowym kontenerze
 budowania, bo instalacja pakietów systemowych (apt) wymaga tam roota. To nie jest root na Twoim komputerze: kontenery coi
 są nieuprzywilejowane, więc root w środku to na hoście zwykłe, nieużywane id użytkownika (idmap Incusa, osobny dla
-każdego kontenera). W samym kontenerze root i `code` to i tak prawie to samo (`code` ma sudo bez hasła): granicą jest
-kontener, tak jak u agentów. Jako root działają tylko stałe kroki cobi (apt, katalog z plikami wersji, linki w
-`/usr/local/bin`); `mise install` z wersjami projektu działa jako `code`, po tym jak `lib/versions.py` je przepisał. Co
+każdego kontenera). Jako root cobi uruchamia tylko budowanie: agent, senior i tester działają jako `code`, który nie ma
+sudo (patrz [Limity i ustawienia bezpieczeństwa](#limity-i-ustawienia-bezpieczeństwa)). Granicą jest kontener. Jako
+root działają tylko stałe kroki cobi (apt, katalog z plikami wersji, linki w `/usr/local/bin`); `mise install` z wersjami projektu działa jako `code`, po tym jak `lib/versions.py` je przepisał. Co
 budowanie naprawdę wnosi: pobiera z internetu (pakiety Ubuntu, wersje języków z ich zwykłych źródeł), a to, co
 zainstaluje, trafia do każdego kontenera agenta i seniora tego projektu, więc ufaj temu tak, jak na własnym komputerze. W
 kontenerze budowania nie ma niczego Twojego: kluczy ani tokenów, a z repo tylko nazwy narzędzi i wersje.
@@ -57,15 +57,15 @@ rubygems.org, `Cargo.toml` crates.io i tak dalej. `cobi new` i `cobi start` wypi
 listę. Domeny pochodzą tylko z tabeli, nigdy z plików projektu (prywatny rejestr z `Gemfile` nie zostanie dodany).
 Nowy język dopisujesz w tabeli: nazwa pliku, potem domeny. Każda domena to też droga na zewnątrz dla danych.
 
-### Limity i eksperymentalny config
+### Limity i ustawienia bezpieczeństwa
 
 Każdy kontener ma najwyżej 8 GiB pamięci (powyżej jądro zabija proces w kontenerze) i 2000 procesów (`[limits]` w
 `coi/config.toml`), więc jeden agent nie zajmie całego komputera.
 
-`coi/experimental.toml` to config w fazie testów: agent nie ma sudo ani Dockera, a wywołania jądra, przez które często
-ucieka się z kontenera (io_uring, bpf, userfaultfd, keyringi), są zablokowane. Dopóki ten plik istnieje, `cobi new` i
-`cobi start` pytają przy każdym kontenerze, czy go użyć; brak odpowiedzi to nie, senior nigdy go nie używa. Pakiety są
-wtedy tylko z obrazu (`cobi build`). Żeby zrezygnować z eksperymentu, usuń ten plik.
+Agent nie może zostać rootem: nie ma sudo ani Dockera (jego gniazdo dawałoby roota), a wywołania jądra, przez które
+często ucieka się z kontenera (io_uring, bpf, userfaultfd, keyringi), są zablokowane. To sekcja `[security]` w
+`coi/config.toml`, więc obowiązuje w każdym kontenerze, który cobi uruchamia: agenta, seniora i testera. Pakiety są
+tylko z obrazu (`cobi build`); projekt, którego testy potrzebują Dockera albo sudo, nie uruchomi ich w kontenerze.
 
 ## Układ pracy w tmux
 
@@ -150,6 +150,10 @@ nie przełącza. Panel tmux obok agenta działa jak dotąd.
 
 **Zasoby.** Pod ekranem live jedna linia pokazuje, ile zużywa kontener taska, według `cobi top --json` co 5 sekund (zawsze jedno odczytanie naraz; gdy coi jest wolne albo zawodzi, liczby po 20 s po prostu znikają, bez komunikatów o błędach): `cpu 140% ▁▃▇█▆  mem 2.1G/8G  disk r 3 w 40 MB/s  net 0.1 MB/s`. Wykres to ostatnie 20 odczytów CPU (100% to jeden rdzeń; przy większym zużyciu skala rośnie). W wąskim panelu prawy koniec linii jest pomijany. Lista tasków pokazuje `cpu 140% 2.1G` w linii stanu każdego taska. Zamrożony task ma `■ frozen` (`frozen by you`, gdy zrobiło to `p`).
 
+Task bezczynny, którego reviewer nie powiedział „Ship” (agent skończył po rundach review, a werdykt został otwarty), ma
+we wpisie na liście i w panelu `⚠ reviewer did not agree · v runs the senior`: testy i senior nie ruszyły, a to Ty
+decydujesz, czy je uruchomić.
+
 Wynik testera jest w linii stanu taska: `tests ✓`, `tests ✗` albo `testing`; panel podaje commit (`tests: pass @ a1b2c3d`).
 
 W prawym górnym rogu tego panelu jest licznik `review N · senior M · tester K`: ile razy w sumie dla tego taska
@@ -166,6 +170,7 @@ uruchomił się reviewer, senior i tester (w wąskim oknie `r3 s1 t2`, a gdy bra
 | `d` | `cobi diff` w `less`, w kolorach; w delcie, gdy jest zainstalowana |
 | `t` | `cobi top`: procesy w kontenerze taska, od najbardziej obciążających, w `less` |
 | `x` | `cobi test`: testy projektu na commitach taska, w `less`; wynik widać też na liście (`tests ✓` zielony, `tests ✗` czerwony, `testing`) |
+| `v` | `cobi senior`: przegląd seniora na commitach taska teraz (najpierw pyta: zużywa limity Claude i wysyła uwagi do agenta). Działa w tle: TUI zostaje używalne, także inne klawisze tego taska, a wyjście z TUI go nie przerywa. Odmowa, gdy przegląd albo testy taska trwają. Przebieg, który się wysypie, wysyła powiadomienie |
 | `p` | zamraża kontener taska albo go wznawia, gdy jest zamrożony (najpierw pyta). Przy wznawianiu taska zamrożonego przez monitoring coi ostrzega, żeby najpierw zajrzeć do panelu audit |
 | `u` | sync: agent dostaje najnowszy `origin/main` do scalenia (`cobi sync`), najpierw pyta |
 | `k`, `r` | ubicie kontenera, usunięcie taska; oba najpierw pytają |
@@ -236,7 +241,12 @@ Ty → polecenie → Sonnet 5.5 (high) pracuje i commituje
   - Automatyczny przegląd, który zatrzymał się, zanim zaczął przeglądać (fetch, klon, merge-base), nie jest powtarzany dla tego commita: dostajesz powiadomienie „the senior review could not start” i uruchamiasz `cobi senior <id>` ręcznie.
   - Dostajesz **jedno powiadomienie na końcu**: „is ready” (następny krok: `cobi diff`, `cobi try`) albo „needs your decision” (agent zostawił otwarte uwagi i wyjaśnia je w ostatniej wiadomości; odpowiadasz mu tam).
   - Ręczne `cobi senior <id>` zawsze uruchamia przegląd i zawsze odsyła uwagi (licznik rund liczy od nowa).
-- Gdy rusza senior, nie dostajesz zwykłego „done”. Bez „Ship” od reviewera dostajesz zwykłe „done”.
+- Gdy rusza senior, nie dostajesz zwykłego „done”. Bez „Ship” od reviewera, gdy agent skończył rundy review, dostajesz
+  „the reviewer did not agree” (głośno, nie spokojnym dźwiękiem): testy i senior nie ruszyły, przeczytaj ostatnią
+  wiadomość agenta i zdecyduj, czy `v` w TUI albo `cobi senior <id>` ma uruchomić seniora mimo to. Nie dostajesz tego, gdy
+  agent tylko odpowiedział na pytanie (brak werdyktu po Twojej ostatniej wiadomości) ani gdy po tym werdykcie skończył się
+  przegląd seniora (ten uruchomiony ręcznie liczy się wtedy). Tę samą regułę ma `ls --json` jako `not_agreed`. Bez
+  „Ship” seniora nikt nie uruchamia sam: to Twoja decyzja.
 
 - **Tester** (`cobi test <id>`, automatycznie z `watch`, po „Ship” reviewera, **przed** seniorem): host robi świeży klon gałęzi agenta z Twojego repo (jak senior: bez gita w klonie agenta, z kontrolą `.coi/`) i uruchamia w nowym kontenerze `coi run -w <klon> -- bash -c '<polecenie>'`: bez Claude, ta sama lista dozwolonych domen, ten sam obraz i limity co u agenta; Go jest w `PATH` jak u agenta.
   - **Polecenie** ustawiasz raz w projekcie: `cobi test --set 'make check'` (zapis w `state/`, nigdy w repo; `--set ''` kasuje, `--show` pokazuje). Bez tego cobi zgaduje z plików w `origin/main` (nigdy z gałęzi agenta), w tej kolejności: wykonywalny `test.sh`, `Makefile` z celem `test:`, `package.json` z `scripts.test` (`npm ci && npm test` przy `package-lock.json`, inaczej `npm install && npm test`), `go.mod` (`go test ./...`). Mówi, co wybrał. Gdy nic nie znajdzie, mówi, jak ustawić polecenie, a wynik to `no command`.

@@ -458,6 +458,30 @@ gnotes
 check '[[ ! -e $tmp/notes ]]' "tester_green: the senior can start: no notification, it will call you"
 rm -f "$X/senior" "$X/test-result"
 
+# The agent stops on a reviewer verdict that is no Ship: nothing starts the tests or the senior, so you are told
+# (unagreed, and the kind idle_kind gives watch). Only a verdict counts, and only as the last word on it.
+unag() { T=$X D=$XC SENIOR_ROUNDS=2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; unagreed' _ "$R"; }
+kind() { T=$X D=$XC SENIOR_ROUNDS=2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/watch.sh"; idle_kind' _ "$R"; }
+reset; rm -f "$XC/.task/verdict.json" "$X/senior-verdict"
+check '! unag && [[ $(kind) == idle ]]' "unagreed: no verdict (the agent only asked or answered): idle, as before"
+ship "$xtip" false
+check 'unag && [[ $(kind) == not_shipped ]]' "unagreed: the last verdict is no Ship: not_shipped"
+ship "$xtip"
+check '! unag && [[ $(kind) == idle ]]' "unagreed: a Ship is no disagreement"
+ship "$xtip" false; touch -d '1 minute' "$XC/.task/asked"
+check '! unag && [[ $(kind) == idle ]]' "unagreed: a verdict from before your last message is stale"
+rm "$XC/.task/asked"; echo "LGTM $xtip" > "$X/senior-verdict"; touch -d '1 minute' "$X/senior-verdict"
+check '! unag && [[ $(kind) == idle ]]' "unagreed: a senior review that ended after the verdict (run by hand) counts instead"
+touch -d '2 minutes' "$XC/.task/verdict.json"
+check 'unag' "unagreed: a newer verdict than that senior review is no Ship again"
+rm "$X/senior-verdict"; echo "$xtip 2" > "$X/senior"
+check '! unag && [[ $(kind) == open ]]' "unagreed: after the last senior notes it stays open, as before"
+ship "$xtip2"; echo "$xtip 2" > "$X/senior"
+check '[[ $(kind) == ready ]]' "idle_kind: ready keeps its meaning"
+printf '{"sha":"$(id)","ship":false}' > "$XC/.task/verdict.json"; rm "$X/senior"
+check '! unag && [[ $(kind) == idle ]]' "unagreed: a verdict with a broken sha reads as none"
+rm -f "$XC/.task/verdict.json"
+
 # The senior is told when the tests passed on exactly its commit.
 sp() { T=$X BRANCH=ai/x1 MAIN=main R=$R bash -c '. "$R/lib/core.sh"; . "$R/lib/senior.sh"; senior_prompt "$1"' _ "$1"; }
 printf 'pass %s 1 0\n' "$xtip" > "$X/test-result"; printf '%s\n' 'make check && echo "a&b \1"' > "$X/test-command"
@@ -583,13 +607,22 @@ git -C "$X3/clone" branch -q ai/x3 "$o" 2>/dev/null || git -C "$X3/clone" update
 rm -f "$X3/senior-auto"; git -C "$X3/clone" checkout -q --orphan o2 2>/dev/null; git -C "$X3/clone" branch -qM ai/x3
 for i in 1 2 3 4 5 6 7 8; do tcobi senior x3 --auto >/dev/null 2>&1 || true; done
 check '[[ $(cat "$X3/senior-auto") == 1 && $(cat "$X3/senior-unreviewed") == "$o" ]]' "senior --auto: a branch that breaks the clone is run once, not on every watch round"
+# --detached (cobi-tui, which may be gone): the same branch, run by hand, ends the same way, and you are told.
+mkdir -p "$tmp/notebin"; printf '#!/bin/sh\necho "$@" >> "%s"\n' "$tmp/notebin.log" > "$tmp/notebin/notify-send"; chmod +x "$tmp/notebin/notify-send"
+rm -f "$tmp/notebin.log" "$X3/senior-auto"
+COBI_NO_COI= PATH=$tmp/notebin:$tmp/tbin:$PATH refused cobi senior x3 --detached
+sleep 0.5   # notify-send runs in the background
+check '[[ $(cat "$tmp/notebin.log") == *"the senior review could not start"* && ! -e $X3/senior-auto && ! -e $X3/senior.lock ]]' "senior --detached: a run that dies before the review sends senior_dead, and does not count as automatic"
+rm -f "$tmp/notebin.log"; rm -f "$X3/senior-auto"; COBI_NO_COI= PATH=$tmp/notebin:$tmp/tbin:$PATH refused cobi senior x3
+sleep 0.5
+check '[[ ! -e $tmp/notebin.log ]]' "senior by hand: no notification for a failure you see yourself"
 # An automatic run that ends with no result tells you; the run's own lock does not count as a running test.
 tnote() { T=$X3 P=tp TEST_AUTO=$1 TEST_DONE=$2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/tester.sh"; . "$1/lib/watch.sh"; N=$2; notify() { echo "$*" >> "$N"; }; tester_exit' _ "$R" "$tmp/notes2"; }
 rm -f "$tmp/notes2"; tnote 1 ''
 check '[[ $(cut -d" " -f1,2 "$tmp/notes2") == "tp/x3 test_error" ]]' "tester_exit: an automatic run without a result sends test_error"
 rm -f "$tmp/notes2"; tnote 1 1; tnote '' ''
 check '[[ ! -e $tmp/notes2 ]]' "tester_exit: nothing when it had a result, or when you ran it by hand"
-snote() { T=$X3 P=tp SENIOR_AUTO=$1 SENIOR_DONE=$2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/watch.sh"; N=$2; notify() { echo "$*" >> "$N"; }; senior_exit' _ "$R" "$tmp/notes2"; }
+snote() { T=$X3 P=tp SENIOR_UNWATCHED=$1 SENIOR_DONE=$2 bash -c '. "$1/lib/core.sh"; . "$1/lib/senior.sh"; . "$1/lib/watch.sh"; N=$2; notify() { echo "$*" >> "$N"; }; senior_exit' _ "$R" "$tmp/notes2"; }
 snote 1 ''
 check '[[ $(cut -d" " -f1,2 "$tmp/notes2") == "tp/x3 senior_dead" ]]' "senior_exit: an automatic run that died before it could review sends senior_dead"
 rm -f "$tmp/notes2"; snote 1 1; snote '' ''
@@ -833,11 +866,13 @@ rm "$tmp/img/images/$m"; run new k6
 check '[[ $rc == 0 && $did == "shell " && $out != *building* && $(grep -c "^hint: .*cobi build" <<< "$out") == 1 ]]' "new: never built, or the image deleted: no build, one hint"
 run start k2
 check '[[ $did == "shell " && $out != *hint:* && $out != *building* ]]' "start: never built: no build, no hint"
-# coi/experimental.toml is asked for per container; no answer is no.
-check '[[ $out != *"EXPERIMENTAL config on"* && $(cat "$tmp/img/coi.log") != *experimental* ]]' "start: no answer, no experimental config"
+# [security] (no sudo, fewer kernel calls) is in coi/config.toml: every container has it, and start asks nothing.
+secure() { grep -qx "passwordless_sudo = false" "$1" && grep -qx "reduce_kernel_surface = true" "$1" && [[ $(grep -c '^\[security\]$' "$1") == 1 ]]; }
 : > "$tmp/img/coi.log"; out=$(TMUX= COBI_NO_COI= img start k2 <<< y 2>&1) || true
-x=$COBI_STATE/coi.$m.experimental.toml
-check '[[ $out == *"EXPERIMENTAL config on"* && $(cat "$tmp/img/coi.log") == *"[coi.$m.experimental.toml "* ]] && grep -qx "passwordless_sudo = false" "$x" && grep -q rubygems "$x"' "start: yes adds coi/experimental.toml to this container's config"
+check '[[ $out != *"[y/N]"* && $out != *EXPERIMENTAL* && $(cat "$tmp/img/coi.log") == *"[coi.$m.toml "* ]]' "start: asks nothing about the config"
+for f in coi.$m.toml coi-senior.$m.toml coi-test.$m.toml; do
+  check 'secure "$COBI_STATE/$f" && grep -q rubygems "$COBI_STATE/$f"' "$f (agent, senior, tester of a project with registries): no sudo, fewer kernel calls"
+done
 cd "$COBI_PROJECTS/proj"; run new k7; cd "$A"
 check '[[ $rc == 0 && $did == "shell " && $out != *hint:* ]]' "new: a project without versions gets no hint"
 check '[[ $(cd "$tmp" && img doctor) != *"image cobi-"* ]]' "doctor outside a project says nothing about images"
@@ -848,6 +883,7 @@ img new k3 >/dev/null; echo x > "$COBI_STATE/tasks/proj/k3/clone/Gemfile"
 git -C "$COBI_STATE/tasks/proj/k3/clone" add Gemfile; git -C "$COBI_STATE/tasks/proj/k3/clone" commit -qm g
 : > "$tmp/img/coi.log"; img kill k3
 check '[[ $(cat "$tmp/img/coi.log") == *"[coi.toml "* && ! -e $COBI_STATE/coi.cobi-proj.toml ]] && ! grep -qE "rubygems|^image" "$COBI_STATE/coi.toml"' "other projects keep coi-default; a Gemfile only in the agent's clone adds nothing"
+for f in coi.toml coi-senior.toml coi-test.toml; do check 'secure "$COBI_STATE/$f"' "$f (agent, senior, tester of a project with the shared config): no sudo, fewer kernel calls"; done
 mkdir -p "$tmp/badR"; cp -r "$R/lib" "$R/coi" "$tmp/badR/"; printf 'Gemfile %s\n' 'x.org",evil' > "$tmp/badR/coi/registries"
 bad_table() { STATE=$tmp/badstate R=$tmp/badR PROJECTS=$COBI_PROJECTS P=My.App TOP=$A MAIN=main PATH=$tmp/img:$PATH bash -c '. "$R/lib/core.sh"; coi_env'; }
 refused bad_table
@@ -903,10 +939,10 @@ printable() { jq -es 'all(.. | strings; test("\\p{C}") | not)' >/dev/null; }
 STATES='"working","needs_input","idle","senior","stale","frozen","exited","gone","stopped","starting"'
 LS_SHAPE='def int: type == "number" and . == floor; def str: type == "string";
   keys == ["limits","now","tasks","v"] and .v == 1 and (.now | int) and all(.tasks[];
-    keys == ["beat_min","branch","conflicts","container","container_status","docs_merge","frozen_by_user","id","project","reviews","senior_rounds","senior_running","senior_runs","senior_sha","senior_verdict","state","test","test_sha","tester_runs","verdict","window"]
+    keys == ["beat_min","branch","conflicts","container","container_status","docs_merge","frozen_by_user","id","not_agreed","project","reviews","senior_rounds","senior_running","senior_runs","senior_sha","senior_verdict","state","test","test_sha","tester_runs","verdict","window"]
     and ([.project, .id, .branch, .container, .container_status] | all(str)) and (.state | IN('"$STATES"'))
     and (.beat_min == null or (.beat_min | int)) and (.window == null or (.window | int)) and (.senior_rounds | int)
-    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean" and (.docs_merge | type) == "boolean"
+    and (.reviews | int) and (.senior_runs | int) and (.senior_running | type) == "boolean" and (.frozen_by_user | type) == "boolean" and (.docs_merge | type) == "boolean" and (.not_agreed | type) == "boolean"
     and (.conflicts == null or (.conflicts | keys == ["main","tasks"] and (.main | type == "array" and all(str)) and (.tasks | type == "array"
       and all(.[]; keys == ["files","id"] and (.id | str) and (.files | type == "array" and all(str))))))
     and (.tester_runs | int) and (.test | IN("pass","fail","timeout","none","running")) and (.test_sha == null or (.test_sha | str and test("^[0-9a-f]{40}$")))
@@ -932,6 +968,16 @@ check '[[ $(jq -c "[.tasks[] | [.id, .test] | join(\" \")] | sort" "$tmp/contrac
 check '[[ $(jq -c "[.tasks[] | [.id, .conflicts]] | sort" "$tmp/contract/ls.json") == "[[\"api\",{\"main\":[\"src/export.py\"],\"tasks\":[{\"id\":\"docs\",\"files\":[\"README.md\",\"docs/usage.md\"]}]}],[\"docs\",null],[\"login-fix\",null],[\"old\",null]]" ]]' "ls --json: conflicts as written, null where nothing was computed"
 echo 999999999 > "$COBI_STATE/tasks/proj/docs/senior.lock/pid"   # left by a crash
 check '[[ $(front ls --json | jq ".tasks[] | select(.id == \"docs\") | .senior_running") == false ]]' "ls --json: a stale senior lock is not a running review"
+# not_agreed: an idle task whose last reviewer verdict is no Ship; the rule is unagreed (lib/senior.sh), tested above.
+noagree() { front ls --json | jq -c '[.tasks[] | select(.id == "login-fix") | .state, .not_agreed]'; }
+check '[[ $(front ls --json | jq -c "[.tasks[].not_agreed] | unique") == "[false]" ]]' "ls --json: not_agreed is false for every task of the fixture"
+printf '{"sha":"%s","ship":false}' "$(git -C "$(clone login-fix)" rev-parse HEAD)" > "$(clone login-fix)/.task/verdict.json"
+check '[[ $(noagree) == "[\"working\",false]" ]]' "ls --json: not_agreed is false while the agent works, whatever the verdict"
+status login-fix idle
+check '[[ $(noagree) == "[\"idle\",true]" ]]' "ls --json: not_agreed is true for an idle task with a verdict that is no Ship"
+printf '{"sha":"%s","ship":true}' "$(git -C "$(clone login-fix)" rev-parse HEAD)" > "$(clone login-fix)/.task/verdict.json"
+check '[[ $(noagree) == "[\"senior\",false]" ]]' "ls --json: with a Ship it is the senior's turn, not_agreed false"
+rm "$(clone login-fix)/.task/verdict.json"; status login-fix working
 rm -r "$COBI_STATE/tasks/proj/docs/senior.lock" "$COBI_STATE/tasks/proj/api/test.lock"
 counted() { front ls --json | jq '.tasks[] | select(.id == "api") | .reviews'; }
 f=$(clone api)/.task/reviews

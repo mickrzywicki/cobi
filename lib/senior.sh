@@ -30,6 +30,18 @@ read_verdict() {
   [[ $sha =~ ^[0-9a-f]{40}$ ]]
 }
 
+# True when the agent stopped on a reviewer verdict that is no Ship: nothing started the tests or the senior review, and
+# that is yours to decide. Not without a verdict, not for one from before your last message (the agent only answered:
+# review-gate writes .task/asked), not when a senior review ended after it (you ran one by hand: its result counts),
+# and not after the last senior notes (idle_kind says ready or open then). One rule for watch and ls --json.
+unagreed() {
+  local sha='' ship='' last='' rounds=0 v=$D/.task/verdict.json
+  read_verdict && [[ $ship != true ]] || return 1
+  [[ ! $D/.task/asked -nt $v && ! $T/senior-verdict -nt $v ]] || return 1
+  senior_count
+  (( rounds < SENIOR_ROUNDS ))
+}
+
 # Sets the caller's sverdict (lgtm, changes or empty) and ssha: what the senior last said, and on which commit.
 senior_read() {
   local v=''
@@ -98,30 +110,34 @@ senior_prompt() {
   [[ -z ${2:-} ]] || { echo; head -c 65536 "$T/senior.md"; }
 }
 
-# EXIT trap of cmd_senior: an automatic run that stopped before the review started (fetch, clone, merge-base) tells you.
+# EXIT trap of cmd_senior: a run nobody watches (automatic, or --detached from cobi-tui) that stopped before the review
+# started (fetch, clone, merge-base) tells you.
 senior_exit() {
-  [[ -z ${SENIOR_AUTO:-} || -n ${SENIOR_DONE:-} ]] || notify "$P/${T##*/}" senior_dead "$(win_of "${T##*/}")"
+  [[ -z ${SENIOR_UNWATCHED:-} || -n ${SENIOR_DONE:-} ]] || notify "$P/${T##*/}" senior_dead "$(win_of "${T##*/}")"
 }
 
 # Senior review: one headless Claude (Opus, high effort) in a fresh coi container on a fresh clone of the
 # agent's committed branch. The host starts it, so the agent can neither skip nor steer it.
 # --auto (from watch): only when senior_due and the reviewer's verdict is for the agent's current tip.
+# --detached (from cobi-tui, which may quit meanwhile): a run by hand, with output nobody reads and failures notified.
 cmd_senior() {
-  [[ $# -eq 1 || ( $# -eq 2 && $2 == --auto ) ]] || usage 1
+  [[ $# -eq 1 || ( $# -eq 2 && ( $2 == --auto || $2 == --detached ) ) ]] || usage 1
   project; task_of "$P" "$1"; need_task "$1"
-  local auto=${2:-} S=$T/senior-clone tip base last='' rounds=0 verdict win sha='' ship='' check=''
+  local auto='' S=$T/senior-clone tip base last='' rounds=0 verdict win sha='' ship='' check=''
+  [[ ${2:-} != --auto ]] || auto=--auto
   [[ -z $auto ]] || senior_due || return 0
   lock_take senior || die "a senior review of $P/$1 is already running"
   # shellcheck disable=SC2064  # expand now: these are this task's paths. SENIOR_OWN: set once coi may run on $S.
   trap "senior_exit; rm_workspace '$S' \"\${SENIOR_OWN:-}\" || true; rm -rf '$T/senior.lock'" EXIT
   echo $$ > "$T/senior.lock/pid"
+  [[ ${2:-} != --detached ]] || SENIOR_UNWATCHED=1
   if [[ -n $auto ]]; then
     # Until it has been reviewed, an automatic run that dies (fetch, clone) is not repeated for this verdict, and it
-    # is counted before anything that can fail. SENIOR_AUTO: senior_exit tells you when no review came of it.
+    # is counted before anything that can fail. SENIOR_UNWATCHED: senior_exit tells you when no review came of it.
     read_verdict || sha=''
     echo "$sha" > "$T/senior-unreviewed"
     count_add "$T/senior-auto" 1
-    SENIOR_AUTO=1
+    SENIOR_UNWATCHED=1
   fi
   fetch_agent
   tip=$(git -C "$TOP" rev-parse "$REF/agent")

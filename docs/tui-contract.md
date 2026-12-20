@@ -20,7 +20,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
            "container":str, "container_status":str, "window":int|null,
            "verdict":{"ship":bool,"sha":str}|null, "senior_rounds":int, "reviews":int, "senior_runs":int, "senior_running":bool,
            "frozen_by_user":bool, "docs_merge":bool, "test":str, "test_sha":str|null, "tester_runs":int,
-           "senior_verdict":"lgtm"|"changes"|null, "senior_sha":str|null,
+           "senior_verdict":"lgtm"|"changes"|null, "senior_sha":str|null, "not_agreed":bool,
            "conflicts":{"main":[str], "tasks":[{"id":str, "files":[str]}]}|null}],
  "limits":{"h":number, "hr":int|null, "d":number, "ts":int}|null}
 ```
@@ -33,6 +33,7 @@ Run every 2 s, in any directory, at most 20 s. Prints one object, at most 4 MB:
 | `reviews`, `senior_runs`, `tester_runs` | reviewer, senior and tester runs of the task in all, 0 to 9999; a cobi without them counts as 0 |
 | `senior_verdict`, `senior_sha` | what the senior last said (`lgtm`, or `changes`: it has notes) and the commit it said it on (40 hex digits); `null` before its first verdict, after a run without one, and for a cobi without the fields. The commit can be older than the agent's tip |
 | `senior_running` | true while a senior review of the task runs (its process is alive); `state` `senior` alone can also mean it is due, or that the tests which come before the senior run (`test` is `running`). A cobi without it counts as false |
+| `not_agreed` | true when `state` is `idle` and the reviewer's last verdict is no Ship: the agent stopped, no tests and no senior review ran, and starting one is the user's decision. False without a verdict, for a verdict from before the user's last message, after the senior's last notes, and when a senior review ended after the verdict. The same rule as `watch`'s "the reviewer did not agree" notification, computed once in `lib/senior.sh` (`unagreed`). A cobi without it counts as false |
 | `frozen_by_user` | true while `state` is `frozen` and `cobi freeze` did it; false when coi's security monitoring (or a `coi freeze` by hand) did. A cobi without it counts as false |
 | `test` | the tester's result for the task (`cobi test`): `pass`, `fail`, `timeout`, `running` while its tests run, or `none` (no result yet, or the project has no test command). Anything else shows nothing. A cobi without it counts as `none` |
 | `test_sha` | the commit `test` is about (40 hex digits), `null` for `none`. The result can be for an older commit than the agent's tip |

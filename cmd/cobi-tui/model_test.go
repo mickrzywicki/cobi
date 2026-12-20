@@ -293,7 +293,7 @@ func TestBadNamesAreNotActedOn(t *testing.T) {
 	s.Tasks[0].ID = "--force"
 	m.Update(listMsg{snap: s})
 	m.selectTask(0)
-	for _, k := range []string{"enter", "o", "s", "m", "d", "k", "r", "u"} {
+	for _, k := range []string{"enter", "o", "s", "m", "d", "k", "r", "u", "v"} {
 		m.status = ""
 		if cmd := press(m, k); cmd != nil || m.dlg.kind != dlgNone || !strings.Contains(m.status, "refusing") {
 			t.Errorf("%q: dialog %d, status %q", k, m.dlg.kind, m.status)

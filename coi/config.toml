@@ -47,6 +47,13 @@ enforce = "hard"
 [limits.runtime]
 max_processes = 2000
 
+# The agent is `code` and cannot become root: no sudo, and no Docker (its socket would give root). Packages come from the
+# image (cobi build). reduce_kernel_surface denies the kernel calls that container escapes often go through (io_uring,
+# bpf, userfaultfd, keyrings); it turns off Docker too. The senior and the tester start from the same file.
+[security]
+passwordless_sudo = false
+reduce_kernel_surface = true
+
 [git]
 protected_branches = ["main", "master"]
 

@@ -36,6 +36,7 @@ const (
 	dlgAlert
 	dlgFreeze
 	dlgUnfreeze
+	dlgSenior
 )
 
 type dialog struct {
@@ -82,6 +83,7 @@ type model struct {
 	input  textarea.Model
 
 	busy      map[string]string // task key → the action running on it
+	seniors   map[string]bool   // task key → a senior review this program started, and waits for: not an action, the keys stay free
 	drafts    map[string]string // task key → a message not sent yet
 	quitArmed bool              // q was pressed while an action ran
 
@@ -127,7 +129,7 @@ func newModel(ctx context.Context, be *client, events <-chan tea.Msg, first snap
 	m := &model{
 		ctx: ctx, be: be, events: events, now: time.Now,
 		hist: newHistory(), input: input,
-		busy: map[string]string{}, drafts: map[string]string{},
+		busy: map[string]string{}, seniors: map[string]bool{}, drafts: map[string]string{},
 	}
 	m.since = m.now().Unix() - 60
 	m.setSnapshot(first)

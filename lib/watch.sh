@@ -65,8 +65,10 @@ notify() {
                  body="Tests failed. See $T/test.log, or: $cd cobi start $id --resume" ;;
     test_coi)    title="⚠ $key: no tests, .coi changed"; where=
                  body="The agent's commits change coi's config (.coi/). See: $cd cobi diff $id" ;;
+    not_shipped) title="⚠ $key: the reviewer did not agree"
+                 body="The agent stopped without the reviewer's Ship, so no tests and no senior review ran. Read its last message. To run the senior review anyway: in cobi-tui press v, or $cd cobi senior $id" ;;
     senior_dead) title="⚠ $key: the senior review could not start"; where=
-                 body="Nothing came of the automatic run (it stopped before the review started). Run it by hand: $cd cobi senior $id" ;;
+                 body="Nothing came of the run (it stopped before the review started). Run it by hand: $cd cobi senior $id" ;;
     senior_error) title="⚠ $key: senior review failed"; body="See $T/senior.log" ;;
     frozen)      title="⛔ $key frozen by coi security monitoring"; body="See why: cobi audit. Kill it: $cd cobi kill $id"
                  urg=critical; where= ;;
@@ -79,11 +81,12 @@ notify() {
     [[ $action == open && $win != - ]] && tmux -L cobi select-window -t "agents:$win" ) </dev/null >/dev/null 2>&1 &
 }
 
-# What an agent that stopped means for you. After the last senior notes: ready (fixed, reviewer agreed) or open.
+# What an agent that stopped means for you. Before the last senior notes: idle, or not_shipped (the reviewer did not
+# agree). After them: ready (fixed, reviewer agreed) or open.
 idle_kind() {
   local sha='' ship='' last='' rounds=0
   senior_count
-  if (( rounds < SENIOR_ROUNDS )); then echo idle
+  if (( rounds < SENIOR_ROUNDS )); then unagreed && echo not_shipped || echo idle
   elif read_verdict && [[ $ship == true && $sha != "$last" ]]; then echo ready
   else echo open; fi
 }

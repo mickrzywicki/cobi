@@ -54,6 +54,7 @@ type task struct {
 	Test            string   `json:"test"`           // the tester: pass, fail, timeout, running or none
 	TestSHA         string   `json:"test_sha"`       // the commit that result is about, "" for none
 	DocsMerge       bool     `json:"docs_merge"`     // the agent merges a commit with only Markdown conflicts: no review
+	NotAgreed       bool     `json:"not_agreed"`     // idle on a reviewer verdict that is no Ship: no tests, no senior review ran
 	Conflicts       *clash   `json:"conflicts"`      // would-be conflicts with main and other tasks; nil: not computed yet
 }
 
@@ -301,6 +302,13 @@ func output(cmd *exec.Cmd) (string, error) {
 		err = nil
 	}
 	return string(out.b), err
+}
+
+// detached runs cmd until it ends, as a run that outlives this program: no terminal, no pipe to us (its next write would
+// end it with SIGPIPE once we have quit). Its output goes nowhere, so cobi must say what went wrong itself.
+func detached(cmd *exec.Cmd) error {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Run()
 }
 
 func tmux(args ...string) *exec.Cmd {

@@ -46,6 +46,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.cobi(d.task, "freeze", "froze "+d.task.Container+" ("+d.task.key()+")", "freeze")
 	case d.kind == dlgUnfreeze && yes:
 		return m.cobi(d.task, "unfreeze", "resumed "+d.task.Container+" ("+d.task.key()+")", "unfreeze")
+	case d.kind == dlgSenior && yes:
+		return m.runSenior(d.task)
 	case d.kind == dlgSync && yes:
 		return m.cobi(d.task, "sync", "told "+d.task.key()+" to merge the newest main", "sync")
 	case d.kind == dlgRemove && yes:
@@ -100,7 +102,7 @@ func (m *model) mainKey(key string) tea.Cmd {
 		return nil
 	}
 	switch key {
-	case "enter", "o", "s", "m", "d", "t", "x", "p", "k", "r", "u":
+	case "enter", "o", "s", "m", "d", "t", "x", "v", "p", "k", "r", "u":
 	default:
 		return nil
 	}
@@ -124,6 +126,8 @@ func (m *model) mainKey(key string) tea.Cmd {
 		return m.top(t)
 	case "x":
 		return m.test(t)
+	case "v":
+		return m.seniorDialog(t)
 	case "p":
 		return m.freezeDialog(t)
 	case "k":
@@ -261,6 +265,55 @@ func testDone(t task, err error) tea.Msg {
 	return doneMsg{t, "test", "", "", err}
 }
 
+// seniorRefusal says why a senior review of t cannot start now, "" when it can: one runs already, or the tests do (the
+// senior waits for them).
+func (m *model) seniorRefusal(t task) string {
+	switch {
+	case t.SeniorRunning || m.seniors[t.key()]:
+		return "a senior review of " + t.key() + " is already running"
+	case t.Test == "running":
+		return "tests of " + t.key() + " are running: ask for the senior review when they end"
+	}
+	return ""
+}
+
+// seniorDialog asks before a senior review: it uses your Claude limits, and its notes go to the agent.
+func (m *model) seniorDialog(t task) tea.Cmd {
+	if why := m.seniorRefusal(t); why != "" {
+		m.say(why, true)
+		return nil
+	}
+	m.dlg = dialog{kind: dlgSenior, task: t}
+	return nil
+}
+
+// runSenior starts `cobi senior <id> --detached`. The review takes minutes and is no action of the task: the other
+// keys stay free, and quitting does not end it (cobi tells you when it dies, whoever started it). It is asked again
+// against the newest list: the dialog may have been open while a run or the tests started.
+func (m *model) runSenior(t task) tea.Cmd {
+	if i, ok := m.find(t.key()); ok {
+		t = m.tasks[i]
+	}
+	if why := m.seniorRefusal(t); why != "" {
+		m.say(why, true)
+		return nil
+	}
+	cmd, err := m.be.command(t, "senior", "--detached")
+	if err != nil {
+		m.say(err.Error(), true)
+		return nil
+	}
+	m.seniors[t.key()] = true
+	m.say("senior review of "+t.key()+" started: it takes minutes, the senior tab shows it", false)
+	return func() tea.Msg {
+		err := detached(cmd)
+		if err != nil {
+			err = fmt.Errorf("%w (see the notification, or run it by hand: cobi senior %s)", err, t.ID)
+		}
+		return doneMsg{t, "senior", "senior review of " + t.key() + " ended", "", err}
+	}
+}
+
 // freezeDialog asks to freeze a running container, or to resume a frozen one.
 func (m *model) freezeDialog(t task) tea.Cmd {
 	switch {
@@ -325,6 +378,9 @@ func (m *model) done(msg doneMsg) tea.Cmd {
 	key := msg.task.key()
 	if m.busy[key] == msg.verb {
 		delete(m.busy, key)
+	}
+	if msg.verb == "senior" {
+		delete(m.seniors, key)
 	}
 	if msg.err != nil {
 		reason := lastLine(msg.out)

@@ -131,7 +131,7 @@ A longer guide in Polish: [docs/instrukcja.md](docs/instrukcja.md).
 | `cobi apply <id> --agent` | hand your current branch to the agent (a bundle, like `sync`), which merges it and resolves the conflicts; then `cobi apply <id>` applies cleanly. This is what plain `apply` does when it finds conflicts. When only `*.md` files conflict (here or in `sync`), the agent is told to merge without tests, reviewer and senior: its review gate checks that only Markdown was edited by hand in the merge, and the TUI shows `docs-only merge, no review`. With conflicts in code in work the senior had already passed, and you have asked nothing new since, the reviewer and the tests run as usual but the senior does not (`cobi senior <id>` still works): until you write to the agent or apply. A frozen container is not started by a hand-over: `cobi unfreeze <id>` first. In every case the agent keeps one commit message for the whole branch, which `apply` proposes |
 | `cobi apply <id> --here` | put the conflict markers into your files and resolve them yourself |
 | `cobi apply <id> --resolved` | after `--here` and your fixes; refuses while conflict markers are still in the files (also staged ones) |
-| `cobi senior <id>` | run a senior review now |
+| `cobi senior <id>` | run a senior review now (`v` in `cobi-tui`) |
 | `cobi test <id>` | run the project's tests on the agent's committed work, in a fresh container with the agent's network and image (at most 10 minutes; `x` in `cobi-tui`); [more below](#the-tester). `cobi test --set '<command>'` sets the test command of the project (`''` clears it), `cobi test --show` prints the one that is used |
 | `cobi rm <id> [--force]` | remove the task: its containers (also ones left by killed senior and test runs) and clones; refuses while there is work you have not applied |
 | `cobi ls`, `cobi watch`, `cobi tmux` | list of tasks (with the `CONFLICTS` column: the files that would conflict with `main` and other tasks, `-` for none), a plain live table with notifications (the fallback when `cobi-tui` cannot be built), the whole tmux workspace |
@@ -181,9 +181,9 @@ says the same without building. A project you never ran `cobi build` in is never
 
 **Why the build script runs as root:** `coi build` runs it as root inside a throwaway build container, because installing
 system packages (apt) needs root there. It is not root on your machine: coi's containers are unprivileged, so root inside
-is an ordinary unused user id on the host (Incus idmap, isolated per container). Inside the container root and `code` are
-much the same anyway (`code` has passwordless sudo): the boundary is the container, as for the agents. Only cobi's fixed
-steps run as root (apt, a directory with the version files, links into `/usr/local/bin`); `mise install` with the
+is an ordinary unused user id on the host (Incus idmap, isolated per container). The build is the only place cobi runs
+anything as root: agents, senior and tester run as `code`, which has no sudo (see Security). The boundary is the
+container. Only cobi's fixed steps run as root (apt, a directory with the version files, links into `/usr/local/bin`); `mise install` with the
 project's versions runs as `code`, after `lib/versions.py` has rewritten them. What the build does carry: it downloads
 from the internet (Ubuntu packages, language versions from their usual sources), and what it installs ends up in every
 agent's and senior's container of the project, so trust it as you would on your own machine. Nothing of yours is in the
@@ -224,6 +224,10 @@ the last heartbeat, the activity of the last 15 minutes and the window), branch,
 review counts (`review N · senior M · tester K`). `◇ senior due` means a senior review is waiting to start, `◆ senior running` that one runs. The tester's
 result is in its state line: `tests ✓`, `tests ✗` or `testing`; the panel names the commit (`tests: pass @ a1b2c3d`).
 
+An idle task whose reviewer did not say Ship (the agent stopped after its review rounds with the verdict still open) shows
+`⚠ reviewer did not agree · v runs the senior` in its list entry and in the panel: no tests and no senior review ran, and
+whether to run one is yours to decide.
+
 When a senior review of the selected task starts, the panel switches to the senior tab by itself, and goes back to live 5
 seconds after it ends, unless you changed the tab or the task in the meantime. A review of another task changes nothing.
 
@@ -248,6 +252,7 @@ core; it scales up when the container uses more). In a narrow panel the right en
 | `d` | `cobi diff` in `less`, in color; in delta when it is installed |
 | `t` | `cobi top`: the processes in its container, busiest first, in `less` |
 | `x` | `cobi test`: the project's tests on its commits, in `less`; the result also shows in its list entry (`tests ✓` green, `tests ✗` red, `testing`) |
+| `v` | `cobi senior`: a senior review of its commits now (asks first: it uses your Claude limits and sends its notes to the agent). It runs by itself, in the background: the TUI stays usable, also for this task's other keys, and quitting does not end it. Refused while a senior review or the tests of the task run. A run that dies sends a notification |
 | `p` | freeze its container, or resume it when frozen (asks first). Resuming a task coi's monitoring froze warns you to read the audit pane first |
 | `u` | sync: give the agent the newest `origin/main` to merge (`cobi sync`), asks first |
 | `k`, `r` | kill the container, remove the task; both ask first |
@@ -276,6 +281,11 @@ core; it scales up when the container uses more). In a narrow panel the right en
 5. After the second review with notes the senior runs once more, only to check that each note is answered and that the
    fixes broke nothing (`box/senior-check.md`). LGTM: you are called. Still notes: they are not sent to the agent, you get
    "needs your decision". The TUI shows the senior's last word and its commit (`senior: LGTM @ a1b2c3d`, `senior: has notes @ ...`).
+6. No "Ship" at all: when the agent stops (after its review rounds) and the reviewer's last verdict is not a Ship, no
+   tests and no senior review run, and you get "the reviewer did not agree" instead of "is done". Read the agent's last
+   message, then decide: `v` in the TUI or `cobi senior <id>` runs the senior anyway. Not when the agent only answered
+   something (no verdict after your last message), and not when a senior review ended after that verdict (the one you
+   ran by hand counts then). `ls --json` has the same rule as `not_agreed`.
 
 ### The tester
 
@@ -343,10 +353,10 @@ settings, hooks, plugins and MCP servers are neither used nor changed.
 - The agent can read its own copy of your Claude login and use your limits. Nothing else of yours is in there.
 - Each container has at most 8 GiB of memory (above that the kernel kills a process inside it) and 2000 processes
   (`[limits]` in `coi/config.toml`), so one agent cannot take the whole machine.
-- Experimental, being tested: `coi/experimental.toml` takes sudo and Docker away from the agent and denies kernel calls
-  that container escapes often use (io_uring, bpf, userfaultfd, keyrings). While that file exists, `cobi new` and
-  `cobi start` ask for every container whether to use it; no answer is no, senior reviews never use it. Packages then
-  come only from the image (`cobi build`). To drop the experiment, delete the file.
+- The agent cannot become root: no sudo, and no Docker (its socket would give root). Kernel calls that container
+  escapes often use (io_uring, bpf, userfaultfd, keyrings) are denied. This is `[security]` in `coi/config.toml`, so it
+  holds in every container cobi starts: agents, senior reviews and test runs. Packages come only from the image
+  (`cobi build`); a project whose tests need Docker or sudo cannot run them in a container.
 - coi needs the `incus-admin` group and a passwordless sudo rule for `nft`. Both give programs running as you
   root-level power on the host. That is coi's design; agents in containers don't get it.
 

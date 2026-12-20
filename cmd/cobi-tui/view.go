@@ -279,6 +279,9 @@ func (m *model) taskLines(t task, selected bool, now int64, w int) []string {
 		parts = append(parts, style.Render(testMark(t)))
 	}
 	add(indent, strings.Join(parts, faint.Render(" · ")))
+	if s := notAgreedText(t); s != "" {
+		add(indent, s)
+	}
 	if mark := conflictMark(t); mark != "" {
 		add(indent, red.Render(mark))
 	}
@@ -386,6 +389,16 @@ func testText(t task) string {
 		s += faint.Render(" @ " + clean(t.TestSHA, 7))
 	}
 	return s
+}
+
+// notAgreedText warns of an idle task whose reviewer's last verdict is no Ship: nobody ran the tests or the senior, and
+// whether to is yours to decide (v). cobi decides when it is so (not_agreed); a task that is not idle has nothing to decide.
+func notAgreedText(t task) string {
+	if !t.NotAgreed || t.State != "idle" {
+		return ""
+	}
+	return red.Bold(true).Render("⚠ reviewer did not agree") + faint.Render(" · ") +
+		accent.Bold(true).Render("v") + faint.Render(" runs the senior")
 }
 
 // seniorText is what the senior last said, with the commit: "senior: LGTM @ a1b2c3d" or "senior: has notes @ ...".
@@ -498,6 +511,9 @@ func (m *model) live(t task, inner, rows int) []string {
 			line.Render(strings.Repeat("─", inner)),
 			faint.Render("branch "+clean(t.Branch, 60)+" · reviewer: ") + muted.Render(reviewer(t.Verdict)),
 			faint.Render("now running: ") + now,
+		}
+		if s := notAgreedText(t); s != "" {
+			info = append(info, s)
 		}
 		var results []string
 		for _, s := range []string{testText(t), seniorText(t)} {
@@ -636,7 +652,7 @@ func (m *model) statusLine(w int) string {
 
 var keys = [][2]string{
 	{"↑↓", "task"}, {"enter", "go to window"}, {"m", "message"}, {"s", "start"}, {"o", "open"},
-	{"d", "diff"}, {"t", "top"}, {"x", "test"}, {"p", "freeze"}, {"u", "sync"}, {"k", "kill"}, {"r", "rm"}, {"tab", "panel"}, {"?", "help"}, {"q", "quit"},
+	{"d", "diff"}, {"t", "top"}, {"x", "test"}, {"v", "senior"}, {"p", "freeze"}, {"u", "sync"}, {"k", "kill"}, {"r", "rm"}, {"tab", "panel"}, {"?", "help"}, {"q", "quit"},
 }
 
 func (m *model) keysLine(w int) string {
@@ -671,6 +687,7 @@ func (m *model) popup(maxH int) string {
 			{"d", "diff of the commits you have not applied"},
 			{"t", "processes in its container, busiest first"},
 			{"x", "run the project's tests on its commits (the result shows in the list)"},
+			{"v", "senior review of its commits now (uses your limits, sends notes to the agent; asks first)"},
 			{"p", "freeze its container, or resume it"},
 			{"u", "give the agent the newest main to merge"},
 			{"k", "kill its container (the clone stays)"},
@@ -697,6 +714,9 @@ func (m *model) popup(maxH int) string {
 			border = red
 			body = wrap(bright, clean(d.task.key(), 100)+" was not frozen by you: coi's security monitoring may have done it. Look at the audit pane (or cobi audit) first. Resume it anyway?")
 		}
+	case dlgSenior:
+		title, footer = "senior review", "[y/N]"
+		body = wrap(bright, "run the senior review of "+clean(d.task.key(), 100)+" now? It takes minutes, uses your Claude limits and sends its notes to the agent. This program may be closed meanwhile.")
 	case dlgSync:
 		title, footer = "sync", "[y/N]"
 		body = wrap(bright, "sync "+clean(d.task.key(), 100)+": put the newest origin main into its clone and tell the agent to merge it?")

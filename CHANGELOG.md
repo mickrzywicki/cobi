@@ -2,6 +2,29 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 a minor version may change commands or config.
 
+## Unreleased
+
+- The reviewer's "no" is no longer a plain "is done". When the agent stops (after its review rounds) and the reviewer's
+  last verdict is not a Ship, no tests and no senior review run (they need the Ship), and `watch` now says so: "the
+  reviewer did not agree", with the way on (`v` in `cobi-tui`, or `cobi senior <id>`), in the loud alarm sound. Not
+  without a verdict (the agent only answered, or the verdict is from before your last message), not after the senior's
+  last notes (`ready` and `needs your decision` keep their meaning), and not when a senior review ended after the
+  verdict. The senior still never starts by itself without a Ship.
+- `ls --json`: new field per task, `not_agreed` (an idle task with such a verdict; the same rule as the notification,
+  computed once in bash). `cobi-tui` shows `⚠ reviewer did not agree · v runs the senior` in the list entry and in the
+  panel of such a task.
+- `cobi-tui`: `v` runs `cobi senior <id>` for the selected task, after a y/n question (it uses your Claude limits and
+  sends notes to the agent). It runs in the background, outside the task's one-action-at-a-time rule: message, kill and
+  freeze stay available, and quitting the TUI does not end the review. Refused, with a message, while a senior review or
+  the tests of the task run. New `cobi senior <id> --detached` (what `v` starts): like a run by hand, but its output goes
+  nowhere, and a run that dies before the review started now sends the "senior review could not start" notification,
+  as an automatic one does. That notification no longer says "automatic".
+- Security: the two settings of `coi/experimental.toml` are now in `coi/config.toml` (`[security]`): no sudo for the
+  agent (`passwordless_sudo = false`) and fewer kernel calls (`reduce_kernel_surface = true`, which also turns Docker
+  off). They hold in every container cobi starts: agents, senior reviews and test runs. `coi/experimental.toml` and the
+  question `cobi new` and `cobi start` asked for it are gone. A project whose tests need Docker or sudo cannot run them
+  in a container any more. The network allowlist is unchanged.
+
 ## 1.2.0 - 2026-12-19
 
 The project's tests run on a fresh clone between the reviewer and the senior, conflicts between tasks show up early, the TUI shows and freezes containers, and the review's verdicts can be trusted.
